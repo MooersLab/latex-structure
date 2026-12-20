@@ -4,8 +4,6 @@
 @settitle @LaTeX{} Structure
 @documentencoding UTF-8
 @documentlanguage en
-@syncodeindex fn cp
-@syncodeindex vr cp
 @c %**end of header
 
 @copying
@@ -18,12 +16,13 @@ Permission is granted to copy, distribute and/or modify this
 document under the terms of the GNU Free Documentation License,
 Version 1.3 or any later version published by the Free Software
 Foundation, with no Invariant Sections, no Front-Cover Texts, and no
-Back-Cover Texts.
+Back-Cover Texts.  A copy of the license is included in the section
+entitled ``GNU Free Documentation License''.
 
 @end quotation
 @end copying
 
-@dircategory Emacs misc features
+@dircategory Emacs editing modes
 @direntry
 * LaTeX Structure: (latex-structure). Org-style structure editing for LaTeX buffers.
 @end direntry
@@ -44,52 +43,65 @@ Back-Cover Texts.
 @end ifnottex
 
 @menu
-* Overview::
-* Installation::
-* Getting started::
-* Sections::
-* Refiling across a document::
-* Indirect buffers::
-* Sparse trees::
-* List items::
-* Key bindings::
-* Speed commands::
-* Customization::
-* Functions for Lisp code::
-* Troubleshooting::
-* Index::
+* Overview::                     What the package does
+* Installation::                 Source, MELPA, and this manual
+* Getting started::              A five-minute tour
+* Sections::                     How headings and sections are found
+* Refiling across a document::   Move a section under any heading
+* Indirect buffers::             One section alone in its own buffer
+* Sparse trees::                 Show only the matching lines
+* List items::                   Items of itemize, enumerate, description
+* Key bindings::                 All keys of the minor mode
+* Speed commands::               Single keys with latex-speed-commands
+* Customization::                The user options
+* Functions for Lisp code::      Building blocks for your commands
+* Troubleshooting::              Common problems and their fixes
+* Development::                  Tests, linters, and the Makefile
+* Update history::               What changed and when
+* Related packages::             Other LaTeX packages from MooersLab
+* GNU Free Documentation License:: The license of this manual
+* Concept index::                Topics
+* Key index::                    Key sequences
+* Command and function index::   Commands and functions
+* Variable index::               Options, variables, and faces
 
 @detailmenu
 --- The Detailed Node Listing ---
 
 Overview
 
-* Relation to latex-speed-commands::
-* Org commands and their analogs::
+* Relation to latex-speed-commands:: The companion package
+* Org commands and their analogs:: A table for Org users
 
 Installation
 
-* Install from source::
-* Install from MELPA::
-* Requirements::
+* Install from source::          Clone and add to the load path
+* Install from MELPA::           With package-install
+* Requirements::                 Emacs version and optional packages
+* Install this manual::          Make Info find the manual
+* Find your way in this manual:: Info keys and the four indexes
 
 Sections
 
-* Section boundaries::
-* Moving, promoting, and demoting: Moving promoting and demoting. 
+* Section boundaries::           Lines that end every section
+* Moving, promoting, and demoting: Moving promoting and demoting.  The Meta-arrow keys on headings
 
 Refiling across a document
 
-* Which files take part::
-* Targets::
-* Where the section lands::
-* Jumping to a heading::
+* Which files take part::        The master file and its includes
+* Targets::                      What the completion list offers
+* Where the section lands::      Placement and heading levels
+* Jumping to a heading::         Goto without refiling
 
 List items
 
-* Moving items::
-* Indenting and outdenting::
-* Changing the list type::
+* Moving items::                 Up, down, next, previous
+* Indenting and outdenting::     Into and out of nested lists
+* Changing the list type::       Cycle between the environments
+
+Functions for Lisp code
+
+* An example command::           Count the words of a section
 
 @end detailmenu
 @end menu
@@ -131,8 +143,8 @@ The package works with the built-in @code{latex-mode} and with the
 @code{LaTeX-mode} of AUC@TeX{}.  It needs no other package.
 
 @menu
-* Relation to latex-speed-commands::
-* Org commands and their analogs::
+* Relation to latex-speed-commands:: The companion package
+* Org commands and their analogs:: A table for Org users
 @end menu
 
 @node Relation to latex-speed-commands
@@ -154,7 +166,7 @@ sparse trees, and list items.  See @ref{Speed commands}.
 
 The next table lists each Org command and its analog in this package.
 
-@float Table,org5c86b8f
+@float Table,org37400ff
 @multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Org command
 @tab @LaTeX{} Structure command
@@ -199,9 +211,11 @@ The next table lists each Org command and its analog in this package.
 @cindex installation
 
 @menu
-* Install from source::
-* Install from MELPA::
-* Requirements::
+* Install from source::          Clone and add to the load path
+* Install from MELPA::           With package-install
+* Requirements::                 Emacs version and optional packages
+* Install this manual::          Make Info find the manual
+* Find your way in this manual:: Info keys and the four indexes
 @end menu
 
 @node Install from source
@@ -242,6 +256,86 @@ RET latex-structure RET} and add the hooks above without the
 
 The package needs Emacs 28.1 or newer.  AUC@TeX{} is optional.  The mode
 line shows @samp{Struct} when @code{latex-structure-mode} is on.
+
+@node Install this manual
+@section Install this manual
+
+@cindex Info manual, installing
+@cindex manual, reading in Emacs
+@cindex dir file
+@cindex install-info
+
+A package manager installs this manual for you.  After an install
+from MELPA, type @code{C-h i}, then @code{m}, then @samp{LaTeX Structure}.  The call
+@code{(info "(latex-structure)")} opens the same node from Lisp.
+
+After an install from source, build the manual once.  You need
+@code{makeinfo} from the Texinfo package.
+
+@example
+make info            # writes docs/latex-structure.info
+make install-info    # also writes docs/dir, the menu entry
+@end example
+
+Then tell Emacs where the manual is.  Put this line in your init
+file and restart Emacs.
+
+@lisp
+(add-to-list 'Info-directory-list "~/path/to/latex-structure/docs")
+@end lisp
+
+The manual now has an entry in the top menu of Info, under ``Emacs
+editing modes''.  To copy the manual into a system directory instead,
+set the variable @code{INFODIR}.
+
+@example
+make install-info INFODIR=~/.local/share/info
+@end example
+
+To read the manual without installing it, type @code{C-u C-h i} and give
+the path of @samp{docs/latex-structure.info}.
+
+@node Find your way in this manual
+@section Find your way in this manual
+
+@cindex Info, keys for reading
+@cindex index, how to search
+
+Info is like a book with a very good index.  These keys cover most
+needs.
+
+@float Table,orgf5302a3
+@multitable {aaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Key
+@tab Action
+@item @code{i}
+@tab Look up a command, an option, a key, or a topic in the indexes
+@item @code{,}
+@tab Go to the next match of the last index search
+@item @code{s}
+@tab Search the whole manual for a regexp
+@item @code{m}
+@tab Pick an entry of the menu on this page
+@item @code{n}, @code{p}
+@tab Go to the next or the previous node at this level
+@item @code{u}
+@tab Go up one level
+@item @code{l}
+@tab Go back to the node you came from
+@item @code{d}
+@tab Go to the top menu of Info
+@item @code{q}
+@tab Leave Info
+@end multitable
+@caption{Keys for reading this manual in Info.}
+@end float
+
+For example, type @code{i refile RET} to jump to the refile commands, or
+@code{i C-c / RET} to learn what that key does.  With point on a command
+name in an Emacs Lisp buffer, @code{C-h S} opens its entry here.
+
+The manual has four indexes: @ref{Concept index}, @ref{Key index},
+@ref{Command and function index}, and @ref{Variable index}.
 
 @node Getting started
 @chapter Getting started
@@ -310,8 +404,8 @@ A section starts at its heading and runs to the next heading of the
 same or a higher rank.  Its subsections travel with it.
 
 @menu
-* Section boundaries::
-* Moving, promoting, and demoting: Moving promoting and demoting. 
+* Section boundaries::           Lines that end every section
+* Moving, promoting, and demoting: Moving promoting and demoting.  The Meta-arrow keys on headings
 @end menu
 
 @node Section boundaries
@@ -342,6 +436,12 @@ the other chapters along with it.  Change the list with
 @findex latex-structure-demote-heading
 @findex latex-structure-promote-section
 @findex latex-structure-demote-section
+@kindex M-<up>
+@kindex M-<down>
+@kindex M-<left>
+@kindex M-<right>
+@kindex M-S-<left>
+@kindex M-S-<right>
 
 These commands act when point is anywhere on a heading line.
 
@@ -367,6 +467,8 @@ changes and an error explains why.
 @cindex multi-file documents
 @findex latex-structure-refile
 @findex latex-structure-refile-copy
+@kindex C-c C-w
+@kindex C-c M-w
 
 @code{C-c C-w} runs @code{latex-structure-refile}.  It moves the section around
 point under another heading, in the same file or in another file of
@@ -374,10 +476,10 @@ the document.  @code{C-c M-w} runs @code{latex-structure-refile-copy}, which
 leaves the original section in place.
 
 @menu
-* Which files take part::
-* Targets::
-* Where the section lands::
-* Jumping to a heading::
+* Which files take part::        The master file and its includes
+* Targets::                      What the completion list offers
+* Where the section lands::      Placement and heading levels
+* Jumping to a heading::         Goto without refiling
 @end menu
 
 @node Which files take part
@@ -446,6 +548,7 @@ cannot be refiled into itself or into one of its own subsections.
 
 @cindex goto
 @findex latex-structure-goto
+@kindex C-u C-c C-w
 
 @code{C-u C-c C-w} offers the same targets but only jumps to the chosen
 heading.  This is the analog of @code{org-goto} and of @code{org-refile} with a
@@ -458,6 +561,7 @@ thing.  The mark is set before the jump, so @code{C-u C-SPC} returns.
 @cindex indirect buffer
 @findex latex-structure-tree-to-indirect-buffer
 @vindex latex-structure-indirect-buffer-display
+@kindex C-c C-x b
 
 @code{C-c C-x b} runs @code{latex-structure-tree-to-indirect-buffer}.  It
 shows the current section alone in an indirect buffer named after
@@ -475,6 +579,7 @@ Choose where the buffer appears with
 @cindex sparse tree
 @findex latex-structure-sparse-tree
 @findex latex-structure-sparse-tree-remove
+@kindex C-c /
 
 @code{C-c /} runs @code{latex-structure-sparse-tree}.  It asks for a regexp and
 hides every line except the matching lines and the headings above
@@ -500,9 +605,9 @@ are not items.  The list environments are those in
 list environments there.
 
 @menu
-* Moving items::
-* Indenting and outdenting::
-* Changing the list type::
+* Moving items::                 Up, down, next, previous
+* Indenting and outdenting::     Into and out of nested lists
+* Changing the list type::       Cycle between the environments
 @end menu
 
 @node Moving items
@@ -513,6 +618,8 @@ list environments there.
 @findex latex-structure-move-item-down
 @findex latex-structure-next-item
 @findex latex-structure-previous-item
+@kindex M-<up>, in a list item
+@kindex M-<down>, in a list item
 
 Inside an item, @code{M-<up>} and @code{M-<down>} swap it with the previous or
 next item of the same list.  Point stays at the same place inside
@@ -527,6 +634,8 @@ the moved item.  The commands @code{latex-structure-next-item} and
 @findex latex-structure-indent-item
 @findex latex-structure-outdent-item
 @vindex latex-structure-reindent
+@kindex M-<left>, in a list item
+@kindex M-<right>, in a list item
 
 @code{M-<right>} makes the item the last child of the previous item.  When
 the previous item already ends with a nested list, the item joins
@@ -547,6 +656,7 @@ to nil to keep the text as it is.
 @cindex list type
 @findex latex-structure-cycle-list-type
 @vindex latex-structure-list-cycle
+@kindex C-c -
 
 @code{C-c -} changes the innermost list around point to the next type in
 @code{latex-structure-list-cycle}.  The default cycle is @code{itemize},
@@ -560,12 +670,19 @@ change.  Labels of @code{description} items are not added or removed.
 @cindex key bindings
 @cindex conditional keys
 @findex latex-structure-mode
+@findex latex-structure-metaup
+@findex latex-structure-metadown
+@findex latex-structure-metaleft
+@findex latex-structure-metaright
+@findex latex-structure-shiftmetaleft
+@findex latex-structure-shiftmetaright
+@vindex latex-structure-mode-map
 
 The Meta-arrow keys and @code{C-c -} are conditional.  They act only on a
 heading line or in a list, and elsewhere they keep their usual
 meaning, so @code{M-<left>} still moves back one word in body text.
 
-@float Table,org16d14c2
+@float Table,org29717d3
 @multitable {aaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaa}
 @headitem Key
 @tab On a heading line
@@ -595,7 +712,7 @@ meaning, so @code{M-<left>} still moves back one word in body text.
 @caption{Key bindings of latex-structure-mode.}
 @end float
 
-@float Table,org312dbee
+@float Table,orgb0268af
 @multitable {aaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key
 @tab Command
@@ -628,6 +745,17 @@ To use other keys, change @code{latex-structure-mode-map}.
 @findex latex-structure-speed-commands-setup
 @vindex latex-structure-speed-commands
 @vindex latex-structure-item-speed-commands
+@kindex W, speed key
+@kindex g, speed key
+@kindex T, speed key
+@kindex /, speed key
+@kindex n, speed key
+@kindex p, speed key
+@kindex U, speed key
+@kindex D, speed key
+@kindex l, speed key
+@kindex r, speed key
+@kindex -, speed key
 
 When you also use @LaTeX{} Speed Commands, add single-key commands after
 both packages load.
@@ -647,7 +775,7 @@ same key.  It also adds @code{latex-structure-item-speed-activate} to
 @code{\item} token after the indentation.  Calling the setup twice adds
 nothing new.
 
-@float Table,orga532e2c
+@float Table,org87ef99a
 @multitable {aaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key
 @tab Command
@@ -663,7 +791,7 @@ nothing new.
 @caption{Speed keys at heading lines.}
 @end float
 
-@float Table,orgaa365a9
+@float Table,org90beb85
 @multitable {aaa} {aaaaaaaaaaaaaaaaaaa}
 @headitem Key
 @tab Command
@@ -693,11 +821,14 @@ section.  That is why refiling is on @code{W}.
 
 @cindex customization
 @cindex options
+@vindex latex-structure-section-levels
+@vindex latex-structure-lighter
+@vindex latex-structure-sparse-match, face
 
 Type @code{M-x customize-group RET latex-structure RET} to see all options.
 The next table summarizes them.
 
-@float Table,orgacad11b
+@float Table,org706a7c4
 @multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Option
 @tab Purpose
@@ -740,6 +871,12 @@ matches.
 @findex latex-structure-section-bounds
 @findex latex-structure-item-at
 @findex latex-structure-master-file
+@findex latex-structure-heading-title
+@findex latex-structure-section-end
+@findex latex-structure-on-heading-line-p
+@findex latex-structure-heading-regexp
+@findex latex-structure-at-item-line-p
+@findex latex-structure-item-speed-activate
 
 A few functions are useful in your own commands.
 
@@ -758,10 +895,48 @@ POS, or nil.
 @code{(latex-structure-master-file)} and
 @code{(latex-structure-project-files)} return the master file and all
 files of the document.
+
+@item
+@code{(latex-structure-section-end BEG LEVEL)} returns the end of the
+section of LEVEL whose heading starts at BEG@.
+@item
+@code{(latex-structure-on-heading-line-p)} and
+@code{(latex-structure-at-item-line-p)} tell whether point is on a
+heading line or at the start of an @code{\item} line.
+@item
+@code{(latex-structure-heading-regexp)} returns the regexp that matches
+a heading line.
 @end itemize
+
+Functions with two hyphens in the name, such as
+@code{latex-structure--targets}, are internal and may change without
+notice.
 
 The generated API reference in @samp{docs/api/latex-structure-api.md}
 lists every function and option with its docstring.
+
+@menu
+* An example command::           Count the words of a section
+@end menu
+
+@node An example command
+@section An example command
+
+@cindex example, your own command
+@cindex word count of a section
+
+This command reports the number of words in the section around point.
+It shows how the pieces fit together.
+
+@lisp
+(defun my-latex-count-section-words ()
+  "Report the number of words in the section around point."
+  (interactive)
+  (pcase-let ((`(,beg ,end ,_level) (latex-structure-section-bounds)))
+    (message "%s: %d words"
+             (latex-structure-heading-title beg)
+             (count-words beg end))))
+@end lisp
 
 @node Troubleshooting
 @chapter Troubleshooting
@@ -796,9 +971,135 @@ before this package does.  The keys work in insert and Emacs
 states.
 @end table
 
-@node Index
-@chapter Index
+@node Development
+@chapter Development
+
+@cindex development
+@cindex tests, running
+@cindex linting
+@cindex Makefile targets
+
+The repository has a Makefile.  Run @code{make help} to list its targets.
+The next table gives the ones used most.
+
+@float Table,org0893a94
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Target
+@tab What it does
+@item @code{make install-test-deps}
+@tab Clone AUC@TeX{}, package-lint, and undercover into @samp{.deps}
+@item @code{make test}
+@tab Run the ERT tests
+@item @code{make coverage}
+@tab Run the tests and print the line coverage
+@item @code{make lint}
+@tab Byte-compile, checkdoc, package-lint, and the format check
+@item @code{make lint-format}
+@tab Check the indentation and the white space
+@item @code{make spell}
+@tab Check the spelling with codespell
+@item @code{make links}
+@tab Check the links in the documentation
+@item @code{make check}
+@tab Run the lint, test, spelling, and link targets
+@item @code{make docs}
+@tab Build the Info manual, the HTML manual, and the API reference
+@item @code{make install-info}
+@tab Install the Info manual and its menu entry
+@end multitable
+@caption{Makefile targets for development.}
+@end float
+
+Emacs Lisp is dynamically typed, so there is no separate type
+checker.  The byte compiler does that job: it reports a call with the
+wrong number of arguments, an unknown function, and an unused or a
+free variable.  @code{make lint} treats every such warning as an error.
+
+The tests in @samp{test/latex-structure-test.el} include characterization
+tests.  A characterization test pins the exact buffer text and the
+position of point that a command leaves behind.  Such tests protect a
+refactoring, because a change that only tidies the code must leave
+every one of them passing.
+
+@node Update history
+@chapter Update history
+
+@cindex update history
+@cindex news
+@cindex changes between versions
+
+@float Table,org1fecf03
+@multitable {aaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaa}
+@headitem Version
+@tab Changes
+@tab Date
+@item Unreleased
+@tab Readability refactor with no change in behavior.  More tests, an expanded Info manual with four indexes, and animations in the README@.
+@tab 2026-12-20
+@item 0.1.0
+@tab First version: refile and goto across files, indirect buffer, sparse tree, list item commands, Meta-arrow keys, and speed keys.
+@tab 2026-11-12
+@end multitable
+@caption{Update history of latex-structure.}
+@end float
+
+@node Related packages
+@chapter Related packages
+
+@cindex related packages
+@cindex MooersLab packages
+
+These Emacs Lisp packages from MooersLab also help with writing in
+@LaTeX{}.
+
+@table @asis
+@item @uref{https://github.com/MooersLab/latex-speed-commands-el, latex-speed-commands-el}
+Single-key speed commands at heading
+lines, as in Org.
+@item @uref{https://github.com/MooersLab/latex-fold-subsection-el, latex-fold-subsection-el}
+Fold a @LaTeX{} file to a chosen section
+depth.
+@item @uref{https://github.com/MooersLab/latex-babel-el, latex-babel-el}
+Run code blocks in @LaTeX{} documents in the style
+of Org Babel.
+@item @uref{https://github.com/MooersLab/latex-tempo, latex-tempo}
+Insert templates in the style of org-tempo.
+@item @uref{https://github.com/MooersLab/latex-index-pulldown-el, latex-index-pulldown-el}
+A table-of-contents pulldown menu for
+@LaTeX{} documents.
+@item @uref{https://github.com/MooersLab/beamer-section-fold, beamer-section-fold}
+Fold beamer frames by section and
+subsection.
+@end table
+
+The README lists more of them.
+
+@node GNU Free Documentation License
+@appendix GNU Free Documentation License
+
+@cindex GNU Free Documentation License
+@cindex license of this manual
+
+@include fdl.texi
+
+@node Concept index
+@unnumbered Concept index
 
 @printindex cp
+
+@node Key index
+@unnumbered Key index
+
+@printindex ky
+
+@node Command and function index
+@unnumbered Command and function index
+
+@printindex fn
+
+@node Variable index
+@unnumbered Variable index
+
+@printindex vr
 
 @bye

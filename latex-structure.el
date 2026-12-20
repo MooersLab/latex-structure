@@ -206,6 +206,10 @@ Group 1 is begin or end and group 2 the environment name.")
 Groups 1 and 2 are as in `latex-structure--env-token-regexp'.
 Group 3 matches only for \\item.")
 
+(defconst latex-structure--item-regexp "\\\\item\\_>"
+  "Regexp for an \\item token.
+The symbol boundary keeps \\itemsep and \\itemindent from matching.")
+
 (defvar latex-structure--heading-regexp-cache nil
   "Cons of the levels alist and the heading regexp built from it.")
 
@@ -227,6 +231,17 @@ group 3 the command name, and group 4 the optional star."
   "Return the outline level of the sectioning command NAME."
   (cdr (assoc name latex-structure-section-levels)))
 
+(defun latex-structure--matched-level ()
+  "Return the outline level of the heading that the last search matched.
+The match data must come from `latex-structure-heading-regexp'."
+  (latex-structure--level (match-string-no-properties 3)))
+
+(defun latex-structure--base-buffer (&optional buffer)
+  "Return the base buffer of BUFFER, or BUFFER when it is not indirect.
+BUFFER defaults to the current buffer."
+  (let ((buffer (or buffer (current-buffer))))
+    (or (buffer-base-buffer buffer) buffer)))
+
 (defun latex-structure--looking-at-heading ()
   "Return non-nil when the text after point is a heading line.
 Point must be at the beginning of a line.  The match data is set."
@@ -244,9 +259,9 @@ Point must be at the beginning of a line.  The match data is set."
   (save-excursion
     (save-match-data
       (goto-char pos)
-      (let ((limit pos))
-        (goto-char (line-beginning-position))
-        (re-search-forward "\\(?:^\\|[^\\]\\)\\(?:\\\\\\\\\\)*%" limit t)))))
+      (goto-char (line-beginning-position))
+      ;; A percent sign after an even number of backslashes is unescaped.
+      (re-search-forward "\\(?:^\\|[^\\]\\)\\(?:\\\\\\\\\\)*%" pos t))))
 
 (defun latex-structure--heading-start ()
   "Return the start of the heading line at or before point, or nil."
@@ -262,7 +277,7 @@ Point must be at the beginning of a line.  The match data is set."
     (save-match-data
       (goto-char pos)
       (when (latex-structure--looking-at-heading)
-        (latex-structure--level (match-string-no-properties 3))))))
+        (latex-structure--matched-level)))))
 
 (defun latex-structure-section-end (beg level)
   "Return the end of the section of LEVEL with its heading at BEG.
@@ -274,18 +289,18 @@ buffer."
     (save-match-data
       (goto-char beg)
       (end-of-line)
-      (let ((re (concat "\\(?:" (latex-structure-heading-regexp) "\\)\\|"
-                        "\\(?:" latex-structure-section-boundary-regexp
-                        "\\)"))
-            (found nil))
-        (while (and (not found) (re-search-forward re nil t))
-          (if (match-beginning 3)
-              (when (<= (latex-structure--level
-                         (match-string-no-properties 3))
-                        level)
-                (setq found (match-beginning 0)))
-            (setq found (match-beginning 0))))
-        (or found (point-max))))))
+      (let ((stop-regexp
+             (concat "\\(?:" (latex-structure-heading-regexp) "\\)\\|"
+                     "\\(?:" latex-structure-section-boundary-regexp "\\)"))
+            (section-end nil))
+        (while (and (not section-end) (re-search-forward stop-regexp nil t))
+          ;; Group 3 is set by a heading and unset by a boundary line.
+          ;; A boundary always ends the section.  A heading ends it
+          ;; only when its rank is the same or higher.
+          (when (or (not (match-beginning 3))
+                    (<= (latex-structure--matched-level) level))
+            (setq section-end (match-beginning 0))))
+        (or section-end (point-max))))))
 
 (defun latex-structure-section-bounds ()
   "Return (BEG END LEVEL) for the section around point.
@@ -301,28 +316,33 @@ Signal a `user-error' when point is before the first heading."
   (save-excursion
     (save-match-data
       (goto-char beg)
-      (let ((re (latex-structure-heading-regexp)) result)
-        (while (and (< (point) end) (re-search-forward re end t))
-          (push (match-beginning 0) result)
+      (let ((heading-regexp (latex-structure-heading-regexp)) positions)
+        (while (and (< (point) end) (re-search-forward heading-regexp end t))
+          (push (match-beginning 0) positions)
           (end-of-line))
-        (nreverse result)))))
+        (nreverse positions)))))
 
 (defun latex-structure--previous-sibling (beg level)
   "Return the start of the sibling section before BEG at LEVEL, or nil."
   (save-excursion
     (save-match-data
       (goto-char beg)
-      (let ((re (latex-structure-heading-regexp)) result done)
+      (let ((heading-regexp (latex-structure-heading-regexp)) sibling done)
         (while (and (not done) (not (bobp))
-                    (progn (backward-char) (re-search-backward re nil t)))
-          (let ((lv (latex-structure--level (match-string-no-properties 3)))
-                (pos (match-beginning 0)))
-            (cond ((< lv level) (setq done t))
-                  ((= lv level)
-                   (setq done t)
-                   (when (= (latex-structure-section-end pos level) beg)
-                     (setq result pos))))))
-        result))))
+                    (progn (backward-char)
+                           (re-search-backward heading-regexp nil t)))
+          (let ((other-level (latex-structure--matched-level))
+                (other-beg (match-beginning 0)))
+            (cond
+             ;; A heading of higher rank is the parent: no sibling.
+             ((< other-level level) (setq done t))
+             ;; The nearest heading of the same rank is the sibling,
+             ;; unless a boundary line lies between the two sections.
+             ((= other-level level)
+              (setq done t)
+              (when (= (latex-structure-section-end other-beg level) beg)
+                (setq sibling other-beg))))))
+        sibling))))
 
 (defun latex-structure--next-sibling (end level)
   "Return the start of the sibling section at END with LEVEL, or nil."
@@ -343,6 +363,21 @@ Return the contents, or nil when the group is not closed."
         (when (= depth 0)
           (buffer-substring-no-properties pos (1- (point))))))))
 
+(defun latex-structure--skip-short-title ()
+  "Move point past the bracketed short title at point.
+Point must be on the opening bracket.
+A closing bracket inside braces does not end the short title.  Also
+skip the white space that follows it."
+  (let ((depth 0) (done nil))
+    (while (and (not done) (not (eobp)))
+      (forward-char)
+      (pcase (char-after)
+        (?{ (setq depth (1+ depth)))
+        (?} (setq depth (1- depth)))
+        (?\] (when (= depth 0) (setq done t))))))
+  (forward-char)
+  (skip-chars-forward " \t\n"))
+
 (defun latex-structure-heading-title (pos)
   "Return the title of the heading at POS, or nil.
 An optional short title in brackets is skipped."
@@ -352,15 +387,7 @@ An optional short title in brackets is skipped."
       (when (latex-structure--looking-at-heading)
         (goto-char (1- (match-end 0)))
         (when (eq (char-after) ?\[)
-          (let ((depth 0) (done nil))
-            (while (and (not done) (not (eobp)))
-              (forward-char)
-              (pcase (char-after)
-                (?{ (setq depth (1+ depth)))
-                (?} (setq depth (1- depth)))
-                (?\] (when (= depth 0) (setq done t))))))
-          (forward-char)
-          (skip-chars-forward " \t\n"))
+          (latex-structure--skip-short-title))
         (when (eq (char-after) ?{)
           (let ((title (latex-structure--read-braced (1+ (point)))))
             (and title
@@ -375,19 +402,22 @@ list is empty when POS is before the first heading."
     (save-match-data
       (goto-char pos)
       (let ((start (latex-structure--heading-start))
-            (re (latex-structure-heading-regexp))
-            result level)
+            (heading-regexp (latex-structure-heading-regexp))
+            ancestors level)
         (when start
-          (push start result)
+          (push start ancestors)
           (setq level (latex-structure--heading-level-at start))
           (goto-char start)
+          ;; Walk backward and keep each heading that outranks the
+          ;; last one kept.
           (while (and (not (bobp))
-                      (progn (backward-char) (re-search-backward re nil t)))
-            (let ((lv (latex-structure--level (match-string-no-properties 3))))
-              (when (< lv level)
-                (setq level lv)
-                (push (match-beginning 0) result)))))
-        result))))
+                      (progn (backward-char)
+                             (re-search-backward heading-regexp nil t)))
+            (let ((other-level (latex-structure--matched-level)))
+              (when (< other-level level)
+                (setq level other-level)
+                (push (match-beginning 0) ancestors)))))
+        ancestors))))
 
 
 ;;;; Heading level arithmetic
@@ -404,9 +434,23 @@ list is empty when POS is before the first heading."
 (defun latex-structure--shift-name (name delta)
   "Return the sectioning command DELTA ranks below NAME, or nil."
   (let* ((names (latex-structure--sorted-names))
-         (idx (latex-structure--rank name))
-         (new (and idx (+ idx delta))))
-    (and new (>= new 0) (< new (length names)) (nth new names))))
+         (rank (latex-structure--rank name))
+         (new-rank (and rank (+ rank delta))))
+    (and new-rank
+         (>= new-rank 0)
+         (< new-rank (length names))
+         (nth new-rank names))))
+
+(defun latex-structure--level-rank (level)
+  "Return the rank of the sectioning command with the outline LEVEL."
+  (latex-structure--rank (car (rassq level latex-structure-section-levels))))
+
+(defun latex-structure--child-shift (level parent-level)
+  "Return the rank shift for a section that becomes a child of a heading.
+The section has the outline LEVEL and the heading PARENT-LEVEL.  A
+positive value demotes."
+  (- (1+ (latex-structure--level-rank parent-level))
+     (latex-structure--level-rank level)))
 
 (defun latex-structure--shift-headings (positions delta)
   "Shift the headings that start at POSITIONS by DELTA ranks.
@@ -420,14 +464,16 @@ or nothing.  Signal a `user-error' when a heading cannot move."
                 (goto-char pos)
                 (latex-structure--looking-at-heading)
                 (let* ((name (match-string-no-properties 3))
-                       (new (latex-structure--shift-name name delta)))
-                  (unless new
+                       (new-name (latex-structure--shift-name name delta)))
+                  (unless new-name
                     (user-error "Cannot %s \\%s"
                                 (if (> delta 0) "demote" "promote") name))
-                  (cons pos new))))
+                  (cons pos new-name))))
             positions)))
       (save-excursion
         (save-match-data
+          ;; Go from the last heading to the first, so that a rename
+          ;; never moves a position that is still to come.
           (dolist (step (reverse plan))
             (goto-char (car step))
             (latex-structure--looking-at-heading)
@@ -527,7 +573,7 @@ Try NAME as given and with a .tex extension."
 Use `TeX-master' from AUCTeX or `tex-main-file' from the built-in
 mode when they name a file.  Otherwise use the file of the current
 buffer."
-  (let* ((file (buffer-file-name (or (buffer-base-buffer) (current-buffer))))
+  (let* ((file (buffer-file-name (latex-structure--base-buffer)))
          (dir (if file (file-name-directory file) default-directory))
          (master (cond ((and (boundp 'TeX-master) (stringp TeX-master))
                         TeX-master)
@@ -555,27 +601,34 @@ edits count.  Otherwise read FILE into a temporary buffer."
            (goto-char (point-min))
            ,@body)))))
 
+(defun latex-structure--matched-include (file-dir master-dir)
+  "Return the existing file named by the last include match, or nil.
+The match data must come from `latex-structure-include-regexp'.
+FILE-DIR is the directory of the file that holds the command and
+MASTER-DIR the directory of the master file."
+  (if (match-beginning 1)
+      ;; \input, \include, or \subfile.
+      (latex-structure--resolve (match-string-no-properties 1) master-dir)
+    ;; \import or \subimport.  Group 2 is set only for \subimport.
+    (let ((import-dir (expand-file-name (match-string-no-properties 3)
+                                        (if (match-beginning 2)
+                                            file-dir
+                                          master-dir))))
+      (latex-structure--resolve (match-string-no-properties 4) import-dir))))
+
 (defun latex-structure--included-files (file master-dir)
   "Return the files that FILE pulls in, in document order.
 Names in \\input and \\include are relative to MASTER-DIR, as in
 LaTeX.  Names in \\subimport are relative to FILE."
-  (let ((file-dir (file-name-directory file)) result)
+  (let ((file-dir (file-name-directory file)) included)
     (latex-structure--with-file-text file
       (save-match-data
         (while (re-search-forward latex-structure-include-regexp nil t)
           (unless (latex-structure--in-comment-p (match-beginning 0))
-            (let ((target
-                   (if (match-beginning 1)
-                       (latex-structure--resolve (match-string-no-properties 1)
-                                                 master-dir)
-                     (latex-structure--resolve
-                      (match-string-no-properties 4)
-                      (expand-file-name (match-string-no-properties 3)
-                                        (if (match-beginning 2)
-                                            file-dir
-                                          master-dir))))))
-              (when target (push target result)))))))
-    (nreverse result)))
+            (let ((target (latex-structure--matched-include file-dir
+                                                            master-dir)))
+              (when target (push target included)))))))
+    (nreverse included)))
 
 (defun latex-structure-project-files ()
   "Return the files of the current document, master file first.
@@ -583,26 +636,27 @@ The list follows \\input, \\include, \\subfile, \\import, and
 \\subimport from the master file in document order.  The current
 buffer's file is always included.  A buffer without a file gives
 an empty list."
-  (let* ((master (latex-structure-master-file))
-         (current (buffer-file-name (or (buffer-base-buffer)
-                                        (current-buffer))))
-         (seen nil))
+  (let ((master (latex-structure-master-file))
+        (current (buffer-file-name (latex-structure--base-buffer))))
     (when master
-      (let ((master-dir (file-name-directory master)))
-        (let ((result nil) (stack (list master)))
-          ;; Depth-first walk in document order.
-          (while stack
-            (let* ((f (pop stack)) (key (file-truename f)))
-              (unless (member key seen)
-                (push key seen)
-                (push f result)
-                (setq stack (append (latex-structure--included-files
-                                     f master-dir)
-                                    stack)))))
-          (when (and current
-                     (not (member (file-truename current) seen)))
-            (push current result))
-          (nreverse result))))))
+      (let ((master-dir (file-name-directory master))
+            (pending (list master))
+            seen-truenames files)
+        ;; Depth-first walk in document order.  The true names guard
+        ;; against a file that is included twice or includes itself.
+        (while pending
+          (let* ((file (pop pending))
+                 (truename (file-truename file)))
+            (unless (member truename seen-truenames)
+              (push truename seen-truenames)
+              (push file files)
+              (setq pending
+                    (append (latex-structure--included-files file master-dir)
+                            pending)))))
+        (when (and current
+                   (not (member (file-truename current) seen-truenames)))
+          (push current files))
+        (nreverse files)))))
 
 
 ;;;; Refile targets
@@ -617,21 +671,23 @@ PATH is the list of titles from the top level down to the heading."
   (save-excursion
     (save-match-data
       (goto-char (point-min))
-      (let ((re (latex-structure-heading-regexp)) stack result)
-        (while (re-search-forward re nil t)
+      (let ((heading-regexp (latex-structure-heading-regexp))
+            ;; OPEN holds (LEVEL . TITLE) for the heading at point and
+            ;; the headings above it, innermost first.
+            open headings)
+        (while (re-search-forward heading-regexp nil t)
           (let* ((pos (match-beginning 0))
                  (commented (match-beginning 2))
-                 (level (latex-structure--level
-                         (match-string-no-properties 3)))
+                 (level (latex-structure--matched-level))
                  (title (or (latex-structure-heading-title pos) "")))
-            (while (and stack (>= (caar stack) level))
-              (pop stack))
-            (push (cons level title) stack)
-            (push (list pos level (reverse (mapcar #'cdr stack)) commented)
-                  result)
+            (while (and open (>= (caar open) level))
+              (pop open))
+            (push (cons level title) open)
+            (push (list pos level (reverse (mapcar #'cdr open)) commented)
+                  headings)
             (goto-char pos)
             (end-of-line)))
-        (nreverse result)))))
+        (nreverse headings)))))
 
 (defun latex-structure--targets (&optional files)
   "Return an alist of refile targets for FILES.
@@ -642,31 +698,35 @@ targets in the current buffer only, with FILE set to the buffer."
   (let* ((files (or files (latex-structure-project-files)))
          (master (car files))
          (root (and master (stringp master) (file-name-directory master)))
-         (seen (make-hash-table :test #'equal))
-         result)
-    (cl-labels ((add (display file pos level)
-                (let* ((n (gethash display seen 0))
-                       (shown (if (> n 0) (format "%s <%d>" display (1+ n))
-                                display)))
-                  (puthash display (1+ n) seen)
-                  (push (list shown file pos level) result)))
-              (collect (label file)
-                (dolist (h (latex-structure--headings-with-paths))
-                  (pcase-let ((`(,pos ,level ,path ,commented) h))
-                    (when (or (not commented)
-                              latex-structure-refile-include-commented)
-                      (add (concat label ": " (string-join path " / "))
-                           file pos level))))))
+         (times-seen (make-hash-table :test #'equal))
+         targets)
+    (cl-labels
+        ((add (display file pos level)
+           ;; Number a repeated DISPLAY string so that each target
+           ;; stays selectable: "Results", "Results <2>", and so on.
+           (let* ((count (gethash display times-seen 0))
+                  (unique (if (> count 0)
+                              (format "%s <%d>" display (1+ count))
+                            display)))
+             (puthash display (1+ count) times-seen)
+             (push (list unique file pos level) targets)))
+         (add-headings (label file)
+           (dolist (heading (latex-structure--headings-with-paths))
+             (pcase-let ((`(,pos ,level ,path ,commented) heading))
+               (when (or (not commented)
+                         latex-structure-refile-include-commented)
+                 (add (concat label ": " (string-join path " / "))
+                      file pos level))))))
       (if (null files)
           (let ((label (buffer-name)))
             (add (concat label " (top level)") (current-buffer) nil nil)
-            (collect label (current-buffer)))
+            (add-headings label (current-buffer)))
         (dolist (file files)
           (let ((label (latex-structure--file-label file root)))
             (add (concat label " (top level)") file nil nil)
             (latex-structure--with-file-text file
-              (collect label file))))))
-    (nreverse result)))
+              (add-headings label file))))))
+    (nreverse targets)))
 
 (defun latex-structure--read-target (prompt)
   "Read a refile target with PROMPT and return (DISPLAY FILE POS LEVEL)."
@@ -723,51 +783,57 @@ is read with completion when called interactively."
   (pcase-let ((`(,_ ,file ,pos ,_)
                (or target (latex-structure--read-target "Goto: "))))
     (push-mark nil t)
-    (let ((buf (latex-structure--target-buffer file)))
-      (pop-to-buffer-same-window buf)
-      (when (and pos (or (< pos (point-min)) (> pos (point-max))))
-        (widen))
-      (goto-char (or pos (point-min))))))
+    (pop-to-buffer-same-window (latex-structure--target-buffer file))
+    (when (and pos (or (< pos (point-min)) (> pos (point-max))))
+      (widen))
+    (goto-char (or pos (point-min)))))
+
+(defun latex-structure--insert-as-last-child (text pos level)
+  "Insert TEXT at the end of the section whose heading is at POS.
+LEVEL is the outline level of that heading.  When POS is nil, insert
+TEXT at the top level of the current buffer instead."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (latex-structure--insert-section-text
+       (if pos
+           (latex-structure-section-end pos level)
+         (latex-structure--top-level-insertion-point))
+       text))))
 
 (defun latex-structure--refile (target copy)
   "Refile the current section to TARGET.
 TARGET is an element of `latex-structure--targets'.  When COPY is
 non-nil, leave the original section in place."
   (pcase-let* ((`(,beg ,end ,level) (latex-structure-section-bounds))
-               (`(,display ,file ,pos ,tlevel) target)
-               (src-buf (current-buffer))
-               (dst-buf (latex-structure--target-buffer file))
-               (delta (if (and pos latex-structure-refile-adjust-levels)
-                          (- (1+ (latex-structure--rank
-                                  (car (rassq tlevel
-                                              latex-structure-section-levels))))
-                             (latex-structure--rank
-                              (car (rassq level
-                                          latex-structure-section-levels))))
+               (`(,display ,file ,target-pos ,target-level) target)
+               (source-buffer (current-buffer))
+               (target-buffer (latex-structure--target-buffer file))
+               (shift (if (and target-pos latex-structure-refile-adjust-levels)
+                          (latex-structure--child-shift level target-level)
                         0)))
-    (when (and (eq (or (buffer-base-buffer dst-buf) dst-buf)
-                   (or (buffer-base-buffer src-buf) src-buf))
-               pos (>= pos beg) (< pos end))
+    (when (and (eq (latex-structure--base-buffer target-buffer)
+                   (latex-structure--base-buffer source-buffer))
+               target-pos (>= target-pos beg) (< target-pos end))
       (user-error "Cannot refile a section into itself"))
-    (let* ((text (latex-structure--shift-text
-                  (latex-structure--section-text beg end) delta))
-           (beg-m (copy-marker beg t))
-           (end-m (copy-marker end)))
+    (let ((text (latex-structure--shift-text
+                 (latex-structure--section-text beg end) shift))
+          ;; The markers keep track of the source section while text
+          ;; is inserted, which matters when the target is in the same
+          ;; buffer.  The start marker advances when the text lands
+          ;; exactly at the start of the section.
+          (beg-marker (copy-marker beg t))
+          (end-marker (copy-marker end)))
       (unwind-protect
           (progn
-            (with-current-buffer dst-buf
-              (save-excursion
-                (save-restriction
-                  (widen)
-                  (let ((ins (if pos
-                                 (latex-structure-section-end pos tlevel)
-                               (latex-structure--top-level-insertion-point))))
-                    (latex-structure--insert-section-text ins text)))))
+            (with-current-buffer target-buffer
+              (latex-structure--insert-as-last-child text target-pos
+                                                     target-level))
             (unless copy
-              (with-current-buffer src-buf
-                (delete-region beg-m end-m))))
-        (set-marker beg-m nil)
-        (set-marker end-m nil))
+              (with-current-buffer source-buffer
+                (delete-region beg-marker end-marker))))
+        (set-marker beg-marker nil)
+        (set-marker end-marker nil))
       (message "Section %s to %s" (if copy "copied" "refiled") display))))
 
 (defun latex-structure-refile (&optional arg target)
@@ -815,28 +881,28 @@ indirect buffer is reused.  See
 `latex-structure-indirect-buffer-display' for where it appears."
   (interactive "P")
   (pcase-let* ((`(,beg ,end ,_) (latex-structure-section-bounds))
-               (base (or (buffer-base-buffer) (current-buffer)))
+               (base (latex-structure--base-buffer))
                (title (or (latex-structure-heading-title beg) "section")))
     (when (and (not arg)
                (buffer-live-p latex-structure--last-indirect-buffer)
                (not (eq latex-structure--last-indirect-buffer
                         (current-buffer))))
       (kill-buffer latex-structure--last-indirect-buffer))
-    (let ((buf (make-indirect-buffer
-                base
-                (generate-new-buffer-name
-                 (format "%s-%s" (buffer-name base) title))
-                t)))
-      (with-current-buffer buf
+    (let ((indirect (make-indirect-buffer
+                     base
+                     (generate-new-buffer-name
+                      (format "%s-%s" (buffer-name base) title))
+                     t)))
+      (with-current-buffer indirect
         (widen)
         (narrow-to-region beg end)
         (goto-char beg))
-      (setq latex-structure--last-indirect-buffer buf)
+      (setq latex-structure--last-indirect-buffer indirect)
       (pcase latex-structure-indirect-buffer-display
-        ('current-window (pop-to-buffer-same-window buf))
-        ('new-frame (switch-to-buffer-other-frame buf))
-        (_ (pop-to-buffer buf)))
-      buf)))
+        ('current-window (pop-to-buffer-same-window indirect))
+        ('new-frame (switch-to-buffer-other-frame indirect))
+        (_ (pop-to-buffer indirect)))
+      indirect)))
 
 
 ;;;; Sparse tree
@@ -853,13 +919,68 @@ indirect buffer is reused.  See
 (defun latex-structure--hide (beg end ellipsis)
   "Hide the text from BEG to END, with an ellipsis when ELLIPSIS is non-nil."
   (when (< beg end)
-    (let ((ov (make-overlay beg end nil t nil)))
-      (overlay-put ov 'invisible (if ellipsis
-                                     'latex-structure-sparse
-                                   'latex-structure-sparse-lead))
-      (overlay-put ov 'evaporate t)
-      (overlay-put ov 'isearch-open-invisible #'delete-overlay)
-      (push ov latex-structure--sparse-overlays))))
+    (let ((overlay (make-overlay beg end nil t nil)))
+      (overlay-put overlay 'invisible (if ellipsis
+                                          'latex-structure-sparse
+                                        'latex-structure-sparse-lead))
+      (overlay-put overlay 'evaporate t)
+      (overlay-put overlay 'isearch-open-invisible #'delete-overlay)
+      (push overlay latex-structure--sparse-overlays))))
+
+(defun latex-structure--highlight (beg end)
+  "Highlight the text from BEG to END as a sparse tree match."
+  (let ((overlay (make-overlay beg end)))
+    (overlay-put overlay 'face 'latex-structure-sparse-match)
+    (overlay-put overlay 'evaporate t)
+    (push overlay latex-structure--sparse-overlays)))
+
+(defun latex-structure--line-end-at (pos)
+  "Return the end of the line around POS."
+  (save-excursion
+    (goto-char pos)
+    (line-end-position)))
+
+(defun latex-structure--sparse-matches (regexp)
+  "Highlight the matches of REGEXP and return (COUNT . LINES).
+COUNT is the number of matches.  LINES holds the start of every
+line to keep visible: the lines that a match touches and the
+headings above each match.  LINES is unsorted and may repeat a
+line.  An empty match is skipped."
+  (let ((lines nil) (count 0))
+    (save-excursion
+      (save-match-data
+        (goto-char (point-min))
+        (while (and (not (eobp)) (re-search-forward regexp nil t))
+          (let ((match-start (match-beginning 0))
+                (match-stop (match-end 0)))
+            (if (= match-start match-stop)
+                (forward-char 1)
+              (cl-incf count)
+              (latex-structure--highlight match-start match-stop)
+              ;; Keep every line of a match that spans several lines.
+              (goto-char match-start)
+              (while (progn (push (line-beginning-position) lines)
+                            (and (< (line-end-position) match-stop)
+                                 (zerop (forward-line 1)))))
+              (dolist (heading (latex-structure--ancestors match-start))
+                (push heading lines))
+              (goto-char match-stop))))))
+    (cons count lines)))
+
+(defun latex-structure--hide-all-but-lines (lines)
+  "Hide the buffer except the lines that start at LINES.
+LINES is a sorted list of line starts without duplicates.  The text
+before the first line vanishes; each later gap shows an ellipsis."
+  (latex-structure--hide (point-min) (car lines) nil)
+  (let ((previous (car lines)))
+    (dolist (line (cdr lines))
+      ;; Leave the newline before LINE visible, so that the kept
+      ;; lines do not run together.
+      (latex-structure--hide (latex-structure--line-end-at previous)
+                             (1- line) t)
+      (setq previous line))
+    (latex-structure--hide (latex-structure--line-end-at previous)
+                           (point-max) t)))
 
 (defun latex-structure-sparse-tree (regexp)
   "Hide everything except the lines that match REGEXP and their headings.
@@ -873,40 +994,10 @@ Return the number of matches."
       0
     (add-to-invisibility-spec '(latex-structure-sparse . t))
     (add-to-invisibility-spec 'latex-structure-sparse-lead)
-    (let ((lines nil) (count 0))
-      (save-excursion
-        (save-match-data
-          (goto-char (point-min))
-          (while (and (not (eobp)) (re-search-forward regexp nil t))
-            (let ((mb (match-beginning 0)) (me (match-end 0)))
-              (if (= mb me)
-                  (forward-char 1)
-                (cl-incf count)
-                (let ((ov (make-overlay mb me)))
-                  (overlay-put ov 'face 'latex-structure-sparse-match)
-                  (overlay-put ov 'evaporate t)
-                  (push ov latex-structure--sparse-overlays))
-                (goto-char mb)
-                (while (progn (push (line-beginning-position) lines)
-                              (and (< (line-end-position) me)
-                                   (zerop (forward-line 1)))))
-                (dolist (h (latex-structure--ancestors mb))
-                  (push h lines))
-                (goto-char me))))))
+    (pcase-let ((`(,count . ,lines) (latex-structure--sparse-matches regexp)))
       (if (zerop count)
           (message "No match for %s" regexp)
-        (setq lines (sort (delete-dups lines) #'<))
-        (save-excursion
-          (latex-structure--hide (point-min) (car lines) nil)
-          (let ((prev (car lines)))
-            (dolist (bol (cdr lines))
-              (goto-char bol)
-              (latex-structure--hide
-               (save-excursion (goto-char prev) (line-end-position))
-               (1- bol) t)
-              (setq prev bol))
-            (goto-char prev)
-            (latex-structure--hide (line-end-position) (point-max) t)))
+        (latex-structure--hide-all-but-lines (sort (delete-dups lines) #'<))
         (message "%d match%s" count (if (= count 1) "" "es")))
       count)))
 
@@ -924,16 +1015,17 @@ when the environment is not closed."
   (save-excursion
     (save-match-data
       (goto-char after)
-      (let ((depth 0) found)
-        (while (and (not found)
+      ;; DEPTH counts the environments opened after AFTER and not yet
+      ;; closed.  The first \end token met at depth zero is the match.
+      (let ((depth 0) closing-token)
+        (while (and (not closing-token)
                     (re-search-forward latex-structure--env-token-regexp nil t))
           (unless (latex-structure--in-comment-p (match-beginning 0))
-            (if (string= (match-string 1) "begin")
-                (cl-incf depth)
-              (if (> depth 0)
-                  (cl-decf depth)
-                (setq found (cons (match-beginning 0) (match-end 0)))))))
-        found))))
+            (cond ((string= (match-string 1) "begin") (cl-incf depth))
+                  ((> depth 0) (cl-decf depth))
+                  (t (setq closing-token
+                           (cons (match-beginning 0) (match-end 0)))))))
+        closing-token))))
 
 (defun latex-structure--list-at (pos)
   "Return the innermost list environment around POS, or nil.
@@ -943,24 +1035,29 @@ token), and :end-after (end of the \\end token)."
   (save-excursion
     (save-match-data
       (goto-char pos)
-      (let ((depth 0) found)
-        (while (and (not found)
-                    (re-search-backward latex-structure--env-token-regexp nil t))
+      ;; Walk backward.  DEPTH counts the environments that closed
+      ;; before POS and whose \begin token is still to come.  A
+      ;; \begin token met at depth zero opens an environment around
+      ;; POS.
+      (let ((depth 0) enclosing-list)
+        (while (and (not enclosing-list)
+                    (re-search-backward latex-structure--env-token-regexp
+                                        nil t))
           (unless (latex-structure--in-comment-p (match-beginning 0))
-            (if (string= (match-string 1) "end")
-                (cl-incf depth)
-              (if (> depth 0)
-                  (cl-decf depth)
-                (when (latex-structure--list-env-p (match-string 2))
-                  (let ((close (latex-structure--matching-end (match-end 0))))
-                    (when (and close (< pos (cdr close)))
-                      (setq found
-                            (list :name (match-string-no-properties 2)
-                                  :begin (match-beginning 0)
-                                  :body (match-end 0)
-                                  :end (car close)
-                                  :end-after (cdr close))))))))))
-        found))))
+            (cond
+             ((string= (match-string 1) "end") (cl-incf depth))
+             ((> depth 0) (cl-decf depth))
+             ((latex-structure--list-env-p (match-string 2))
+              (let ((closing-token
+                     (latex-structure--matching-end (match-end 0))))
+                (when (and closing-token (< pos (cdr closing-token)))
+                  (setq enclosing-list
+                        (list :name (match-string-no-properties 2)
+                              :begin (match-beginning 0)
+                              :body (match-end 0)
+                              :end (car closing-token)
+                              :end-after (cdr closing-token)))))))))
+        enclosing-list))))
 
 (defun latex-structure--line-start-if-blank-before (pos)
   "Return the start of POS's line when only blanks precede POS on it.
@@ -997,19 +1094,28 @@ line.  END is the start of the next item or of the \\end token."
 POS defaults to point.  The value is a plist with :list, the list
 as returned by `latex-structure--list-at', :items, all of its items,
 and :index, the position of the item in :items."
-  (let* ((pos (or pos (point))) (search pos) result)
-    (while (and (not result) search)
-      (let ((list (latex-structure--list-at search)))
+  (let* ((pos (or pos (point))) (search-from pos) item)
+    ;; POS can be inside a list and yet outside all of its items, for
+    ;; example before the first \item.  Then try the list around that
+    ;; list, and so on outward.
+    (while (and (not item) search-from)
+      (let ((list (latex-structure--list-at search-from)))
         (if (not list)
-            (setq search nil)
+            (setq search-from nil)
           (let* ((items (latex-structure--list-items list))
-                 (idx (cl-position-if (lambda (it)
-                                        (and (>= pos (car it)) (< pos (cdr it))))
-                                      items)))
-            (if idx
-                (setq result (list :list list :items items :index idx))
-              (setq search (plist-get list :begin)))))))
-    result))
+                 (index (cl-position-if
+                         (lambda (bounds)
+                           (and (>= pos (car bounds)) (< pos (cdr bounds))))
+                         items)))
+            (if index
+                (setq item (list :list list :items items :index index))
+              (setq search-from (plist-get list :begin)))))))
+    item))
+
+(defun latex-structure--item-bounds (info)
+  "Return the (START . END) of the item that INFO describes.
+INFO is a value of `latex-structure-item-at'."
+  (nth (plist-get info :index) (plist-get info :items)))
 
 (defun latex-structure--item-or-error ()
   "Return the item at point or signal a `user-error'."
@@ -1017,24 +1123,34 @@ and :index, the position of the item in :items."
 
 (defun latex-structure--split-trailing (text)
   "Return (BODY . TRAILING) where TRAILING is TEXT's trailing whitespace."
-  (if (string-match "[ \t\n]*\\'" text)
-      (cons (substring text 0 (match-beginning 0))
-            (substring text (match-beginning 0)))
-    (cons text "")))
+  ;; The regexp matches every string, at the end when nothing trails.
+  (let ((split (string-match "[ \t\n]*\\'" text)))
+    (cons (substring text 0 split) (substring text split))))
+
+(defun latex-structure--item-body-length (item)
+  "Return the length of ITEM, a (START . END), without trailing whitespace."
+  (length (car (latex-structure--split-trailing
+                (buffer-substring (car item) (cdr item))))))
 
 (defun latex-structure--swap-items (first second)
   "Swap the adjacent items FIRST and SECOND, each a (START . END).
 Return the start of the moved copy of FIRST."
-  (pcase-let* ((`(,b1 . ,t1) (latex-structure--split-trailing
-                              (buffer-substring (car first) (cdr first))))
-               (`(,b2 . ,t2) (latex-structure--split-trailing
-                              (buffer-substring (car second) (cdr second))))
-               (sep (if (string-empty-p t1) "\n" t1)))
+  (pcase-let* ((`(,first-body . ,first-trailing)
+                (latex-structure--split-trailing
+                 (buffer-substring (car first) (cdr first))))
+               (`(,second-body . ,second-trailing)
+                (latex-structure--split-trailing
+                 (buffer-substring (car second) (cdr second))))
+               ;; The bodies trade places and the whitespace stays, so
+               ;; that the layout around the two items is unchanged.
+               (separator (if (string-empty-p first-trailing)
+                              "\n"
+                            first-trailing)))
     (goto-char (car first))
     (delete-region (car first) (cdr second))
-    (insert b2 sep)
+    (insert second-body separator)
     (prog1 (point)
-      (insert b1 t2))))
+      (insert first-body second-trailing))))
 
 (defun latex-structure-move-item-up ()
   "Swap the current list item with the previous one.
@@ -1043,16 +1159,15 @@ item travel with it."
   (interactive)
   (let* ((info (latex-structure--item-or-error))
          (items (plist-get info :items))
-         (idx (plist-get info :index))
-         (cur (nth idx items)))
-    (when (= idx 0)
+         (index (plist-get info :index))
+         (item (nth index items)))
+    (when (= index 0)
       (user-error "Cannot move this item further up"))
-    (let* ((prev (nth (1- idx) items))
-           (offset (- (point) (car cur)))
-           (body-len (length (car (latex-structure--split-trailing
-                                   (buffer-substring (car cur) (cdr cur)))))))
-      (latex-structure--swap-items prev cur)
-      (goto-char (+ (car prev) (min offset body-len))))))
+    (let ((previous (nth (1- index) items))
+          (offset (- (point) (car item)))
+          (body-length (latex-structure--item-body-length item)))
+      (latex-structure--swap-items previous item)
+      (goto-char (+ (car previous) (min offset body-length))))))
 
 (defun latex-structure-move-item-down ()
   "Swap the current list item with the next one.
@@ -1060,20 +1175,26 @@ This is the analog of `org-move-item-down'."
   (interactive)
   (let* ((info (latex-structure--item-or-error))
          (items (plist-get info :items))
-         (idx (plist-get info :index))
-         (cur (nth idx items)))
-    (when (= idx (1- (length items)))
+         (index (plist-get info :index))
+         (item (nth index items)))
+    (when (= index (1- (length items)))
       (user-error "Cannot move this item further down"))
-    (let* ((offset (- (point) (car cur)))
-           (body-len (length (car (latex-structure--split-trailing
-                                   (buffer-substring (car cur) (cdr cur))))))
-           (start (latex-structure--swap-items cur (nth (1+ idx) items))))
-      (goto-char (+ start (min offset body-len))))))
+    (let* ((offset (- (point) (car item)))
+           (body-length (latex-structure--item-body-length item))
+           (new-start (latex-structure--swap-items item
+                                                   (nth (1+ index) items))))
+      (goto-char (+ new-start (min offset body-length))))))
 
 (defun latex-structure--goto-item-token (start)
   "Move point to the \\item token of the item beginning at START."
   (goto-char start)
   (skip-chars-forward " \t"))
+
+(defun latex-structure--goto-first-item-token (start)
+  "Move point to the first \\item token at or after START."
+  (goto-char start)
+  (re-search-forward latex-structure--item-regexp nil t)
+  (goto-char (match-beginning 0)))
 
 (defun latex-structure-next-item ()
   "Move to the next item of the current list."
@@ -1087,10 +1208,10 @@ This is the analog of `org-move-item-down'."
   "Move to the previous item of the current list."
   (interactive)
   (let* ((info (latex-structure--item-or-error))
-         (idx (plist-get info :index)))
-    (when (= idx 0) (user-error "No previous item"))
+         (index (plist-get info :index)))
+    (when (= index 0) (user-error "No previous item"))
     (latex-structure--goto-item-token
-     (car (nth (1- idx) (plist-get info :items))))))
+     (car (nth (1- index) (plist-get info :items))))))
 
 (defun latex-structure--item-text (item)
   "Return the text of ITEM, a (START . END), ending with a newline."
@@ -1103,6 +1224,15 @@ This is the analog of `org-move-item-down'."
     (let ((inhibit-message t))
       (indent-region beg end))))
 
+(defun latex-structure--trailing-list-end (item)
+  "Return the start of the \\end token when ITEM ends with a nested list.
+ITEM is a (START . END).  Return nil when the last thing in ITEM is
+not the \\end token of a list environment."
+  (let ((body (string-trim-right (buffer-substring (car item) (cdr item)))))
+    (when (and (string-match "\\\\end[ \t]*{\\([^}\n]*\\)}\\'" body)
+               (latex-structure--list-env-p (match-string 1 body)))
+      (+ (car item) (match-beginning 0)))))
+
 (defun latex-structure-indent-item ()
   "Make the current item the last child of the previous item.
 This is the analog of `org-indent-item-tree'.  The item moves into
@@ -1111,44 +1241,47 @@ same type when the previous item has no nested list."
   (interactive)
   (let* ((info (latex-structure--item-or-error))
          (items (plist-get info :items))
-         (idx (plist-get info :index))
-         (cur (nth idx items))
+         (index (plist-get info :index))
+         (item (nth index items))
          (list (plist-get info :list))
          (name (plist-get list :name)))
-    (when (= idx 0)
+    (when (= index 0)
       (user-error "Cannot indent the first item of a list"))
     (let* ((list-beg (copy-marker (plist-get list :begin)))
            (list-end (copy-marker (plist-get list :end-after)))
-           (prev (nth (1- idx) items))
-           (text (latex-structure--item-text cur))
-           (nested (save-excursion
-                     (goto-char (car prev))
-                     (let ((prev-body (string-trim-right
-                                       (buffer-substring (car prev) (cdr prev)))))
-                       (when (string-match
-                              "\\\\end[ \t]*{\\([^}\n]*\\)}\\'" prev-body)
-                         (let ((pos (+ (car prev) (match-beginning 0))))
-                           (and (latex-structure--list-env-p
-                                 (match-string 1 prev-body))
-                                pos))))))
-           start)
-      (delete-region (car cur) (cdr cur))
-      (if nested
+           (text (latex-structure--item-text item))
+           (nested-list-end (latex-structure--trailing-list-end
+                             (nth (1- index) items)))
+           new-start)
+      (delete-region (car item) (cdr item))
+      (if nested-list-end
+          ;; Join the nested list that ends the previous item.
           (progn
-            (setq start (latex-structure--line-start-if-blank-before nested))
-            (goto-char start)
-            (unless (bolp) (insert "\n") (setq start (point)))
+            (setq new-start (latex-structure--line-start-if-blank-before
+                             nested-list-end))
+            (goto-char new-start)
+            (unless (bolp) (insert "\n") (setq new-start (point)))
             (insert text))
-        (goto-char (car cur))
+        ;; Wrap the item in a new nested list of the same type.
+        (goto-char (car item))
         (unless (bolp) (insert "\n"))
-        (setq start (point))
+        (setq new-start (point))
         (insert "\\begin{" name "}\n" text "\\end{" name "}\n"))
       (latex-structure--reindent list-beg list-end)
       (set-marker list-beg nil)
       (set-marker list-end nil)
-      (goto-char start)
-      (re-search-forward "\\\\item\\_>" nil t)
-      (goto-char (match-beginning 0)))))
+      (latex-structure--goto-first-item-token new-start))))
+
+(defun latex-structure--delete-list (list)
+  "Delete the whole environment LIST, with its line when nothing else is on it.
+LIST is a value of `latex-structure--list-at'."
+  (delete-region
+   (latex-structure--line-start-if-blank-before (plist-get list :begin))
+   (save-excursion
+     (goto-char (plist-get list :end-after))
+     (if (looking-at "[ \t]*\n")
+         (match-end 0)
+       (point)))))
 
 (defun latex-structure-outdent-item ()
   "Make the current nested item a sibling that follows its parent item.
@@ -1158,48 +1291,41 @@ the only one in its nested list, the empty list is removed."
   (let* ((info (latex-structure--item-or-error))
          (list (plist-get info :list))
          (items (plist-get info :items))
-         (cur (nth (plist-get info :index) items))
-         (parent (latex-structure-item-at (plist-get list :begin))))
-    (unless parent
+         (item (latex-structure--item-bounds info))
+         (parent-info (latex-structure-item-at (plist-get list :begin))))
+    (unless parent-info
       (user-error "Item is already at the top level"))
-    (let* ((text (latex-structure--item-text cur))
-           (pitem (nth (plist-get parent :index) (plist-get parent :items)))
-           (plist (plist-get parent :list))
-           (pstart (copy-marker (car pitem)))
-           (outer-beg (copy-marker (plist-get plist :begin)))
-           (outer-end (copy-marker (plist-get plist :end-after)))
-           start)
+    (let* ((text (latex-structure--item-text item))
+           (parent-list (plist-get parent-info :list))
+           (parent-start (copy-marker
+                          (car (latex-structure--item-bounds parent-info))))
+           (outer-beg (copy-marker (plist-get parent-list :begin)))
+           (outer-end (copy-marker (plist-get parent-list :end-after)))
+           new-start)
       (unwind-protect
           (progn
             (if (= (length items) 1)
-                (let ((lbeg (latex-structure--line-start-if-blank-before
-                             (plist-get list :begin)))
-                      (lend (save-excursion
-                              (goto-char (plist-get list :end-after))
-                              (if (looking-at "[ \t]*\n")
-                                  (match-end 0)
-                                (point)))))
-                  (delete-region lbeg lend))
-              (delete-region (car cur) (cdr cur)))
-            (let* ((pinfo (latex-structure-item-at pstart))
-                   (pend (cdr (nth (plist-get pinfo :index)
-                                   (plist-get pinfo :items)))))
-              (goto-char pend)
-              (unless (bolp) (insert "\n"))
-              (setq start (point))
-              (insert text)
-              (latex-structure--reindent outer-beg outer-end)))
-        (set-marker pstart nil)
+                (latex-structure--delete-list list)
+              (delete-region (car item) (cdr item)))
+            ;; The deletion moved the end of the parent item, so look
+            ;; the parent up again before inserting after it.
+            (goto-char (cdr (latex-structure--item-bounds
+                             (latex-structure-item-at parent-start))))
+            (unless (bolp) (insert "\n"))
+            (setq new-start (point))
+            (insert text)
+            (latex-structure--reindent outer-beg outer-end))
+        (set-marker parent-start nil)
         (set-marker outer-beg nil)
         (set-marker outer-end nil))
-      (goto-char start)
-      (re-search-forward "\\\\item\\_>" nil t)
-      (goto-char (match-beginning 0)))))
+      (latex-structure--goto-first-item-token new-start))))
 
 (defun latex-structure--rename-list (list new)
   "Rename the \\begin and \\end tokens of LIST to NEW."
   (save-excursion
     (save-match-data
+      ;; Rename the \end token first, because renaming the \begin
+      ;; token would move it.
       (goto-char (plist-get list :end))
       (when (looking-at latex-structure--env-token-regexp)
         (replace-match new t t nil 2))
@@ -1217,14 +1343,17 @@ a prefix ARG, read the new type with completion."
   (let* ((list (or (latex-structure--list-at (point))
                    (user-error "Not in a list")))
          (name (plist-get list :name))
-         (new (if arg
-                  (completing-read "List type: " latex-structure-list-cycle
-                                   nil nil nil nil name)
-                (let ((tail (cdr (member name latex-structure-list-cycle))))
-                  (or (car tail) (car latex-structure-list-cycle))))))
-    (latex-structure--rename-list list new)
-    (message "List is now %s" new)
-    new))
+         (new-name
+          (if arg
+              (completing-read "List type: " latex-structure-list-cycle
+                               nil nil nil nil name)
+            ;; Take the type after NAME, and wrap around to the first
+            ;; type at the end of the cycle or for a type not in it.
+            (or (cadr (member name latex-structure-list-cycle))
+                (car latex-structure-list-cycle)))))
+    (latex-structure--rename-list list new-name)
+    (message "List is now %s" new-name)
+    new-name))
 
 
 ;;;; Context-sensitive Meta-arrow commands
@@ -1318,9 +1447,9 @@ after the indentation."
   (save-excursion
     (save-match-data
       (and (or (bolp)
-               (and (looking-at "\\\\item\\_>")
+               (and (looking-at latex-structure--item-regexp)
                     (progn (skip-chars-backward " \t") (bolp))))
-           (looking-at "[ \t]*\\\\item\\_>")))))
+           (looking-at (concat "[ \t]*" latex-structure--item-regexp))))))
 
 (defun latex-structure-item-speed-activate (key)
   "Return the item speed command for KEY at an \\item line, or nil.
@@ -1353,18 +1482,19 @@ is not installed."
 (defun latex-structure--conditional (cmd pred)
   "Return a key binding for CMD that is active only when PRED is non-nil.
 Otherwise key lookup falls through to the other key maps."
-  `(menu-item "" ,cmd :filter ,(lambda (c) (and (funcall pred) c))))
+  `(menu-item "" ,cmd
+              :filter ,(lambda (command) (and (funcall pred) command))))
 
 (defvar latex-structure-mode-map
   (let ((map (make-sparse-keymap)))
-    (dolist (b `(([M-up] . latex-structure-metaup)
-                 ([M-down] . latex-structure-metadown)
-                 ([M-left] . latex-structure-metaleft)
-                 ([M-right] . latex-structure-metaright)
-                 ([M-S-left] . latex-structure-shiftmetaleft)
-                 ([M-S-right] . latex-structure-shiftmetaright)))
-      (define-key map (car b)
-                  (latex-structure--conditional (cdr b)
+    (dolist (binding '(([M-up] . latex-structure-metaup)
+                       ([M-down] . latex-structure-metadown)
+                       ([M-left] . latex-structure-metaleft)
+                       ([M-right] . latex-structure-metaright)
+                       ([M-S-left] . latex-structure-shiftmetaleft)
+                       ([M-S-right] . latex-structure-shiftmetaright)))
+      (define-key map (car binding)
+                  (latex-structure--conditional (cdr binding)
                                                 #'latex-structure--context)))
     (define-key map (kbd "C-c -")
                 (latex-structure--conditional

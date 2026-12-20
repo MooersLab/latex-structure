@@ -14,6 +14,8 @@ MAKEINFO     ?= makeinfo
 PANDOC       ?= pandoc
 GIT          ?= git
 PYTHON       ?= python3
+CODESPELL    ?= codespell
+INSTALL_INFO ?= install-info
 COVERAGE_MIN ?= 90
 DOCS_MIN     ?= 90
 DOCS_PORT    ?= 8000
@@ -24,6 +26,9 @@ TEST_DIR     ?= test
 DEPS_DIR     ?= .deps
 DOCS_DIR     ?= docs
 DOCS_BUILD   ?= $(DOCS_DIR)/site
+TOOLS_DIR    ?= tools
+# Where `make install-info' puts the manual and its `dir' menu file.
+INFODIR      ?= $(DOCS_DIR)
 
 SRC_FILES    := $(PACKAGE).el
 TEST_HELPER  := $(TEST_DIR)/$(PACKAGE)-test-helper.el
@@ -33,6 +38,12 @@ INTEG_TESTS  := $(TEST_DIR)/$(PACKAGE)-integration-test.el
 # test file today; a helper or an integration file is picked up when
 # it is added.
 TEST_FILES   := $(wildcard $(UNIT_TESTS) $(INTEG_TESTS))
+# Every Emacs Lisp file that the format check reads.
+LISP_FILES   := $(SRC_FILES) $(TEST_FILES) \
+                $(wildcard $(DOCS_DIR)/tools/*.el $(TOOLS_DIR)/*.el)
+# The hand-written text that the spelling and link checks read.
+PROSE_FILES  := README.md $(wildcard $(DOCS_DIR)/*.org $(DOCS_DIR)/*.md \
+                $(DOCS_DIR)/guides/*.md)
 
 ORG_MANUAL   := $(DOCS_DIR)/$(PACKAGE).org
 TEXI_MANUAL  := $(DOCS_DIR)/$(PACKAGE).texi
@@ -69,7 +80,8 @@ endif
 .PHONY: all help compile clean install-test-deps \
         test test-unit test-integration \
         coverage coverage-html coverage-check \
-        lint lint-compile lint-checkdoc lint-package \
+        lint lint-compile lint-checkdoc lint-package lint-format format \
+        spell links check gifs install-info \
         docs docs-serve docs-clean docs-check docs-open docs-api \
         docs-lint docs-deps texi info html
 
@@ -155,7 +167,7 @@ coverage-check: coverage.lcov ## Fail if line coverage is below $(COVERAGE_MIN)%
 		&& echo -e "$(GREEN)Coverage meets the threshold.$(RESET)" \
 		|| { echo -e "$(RED)Coverage is below $(COVERAGE_MIN)%.$(RESET)"; exit 1; }
 
-lint: lint-compile lint-checkdoc lint-package ## Byte-compile, checkdoc, and package-lint
+lint: lint-compile lint-checkdoc lint-package lint-format ## Byte-compile, checkdoc, package-lint, and the format check
 
 lint-compile: compile
 	@rm -f $(SRC_DIR)/*.elc
@@ -175,6 +187,29 @@ lint-package: ## Run package-lint (MELPA requirements)
 		-f package-lint-batch-and-exit $(SRC_FILES)
 	@echo -e "$(GREEN)package-lint is clean.$(RESET)"
 
+lint-format: ## Check indentation, tabs, and trailing white space
+	@echo -e "$(YELLOW)Checking the formatting...$(RESET)"
+	@$(BATCH) $(LOAD_PATH) -l $(PACKAGE) $(foreach f,$(TEST_FILES),-l $(f)) \
+		-l $(TOOLS_DIR)/check-format.el -f lst-format-check $(LISP_FILES)
+	@echo -e "$(GREEN)The formatting is clean.$(RESET)"
+
+format: ## Reindent the Emacs Lisp files in place
+	@$(BATCH) $(LOAD_PATH) -l $(PACKAGE) $(foreach f,$(TEST_FILES),-l $(f)) \
+		-l $(TOOLS_DIR)/check-format.el -f lst-format-fix $(LISP_FILES)
+
+spell: ## Check the spelling with codespell (pip install codespell)
+	@command -v $(CODESPELL) >/dev/null 2>&1 || { echo -e "$(RED)codespell not found. Run: pip install codespell$(RESET)"; exit 1; }
+	@$(CODESPELL) $(LISP_FILES) $(PROSE_FILES) $(wildcard $(TOOLS_DIR)/*.py) Makefile
+	@echo -e "$(GREEN)The spelling is clean.$(RESET)"
+
+links: ## Check the links in the README and the documentation
+	@$(PYTHON) $(TOOLS_DIR)/check-links.py $(PROSE_FILES)
+
+check: lint test spell links ## Run every check: lint, tests, spelling, and links
+
+gifs: ## Record the animations in images/ again (pip install pyte pillow)
+	@$(PYTHON) $(TOOLS_DIR)/record-gifs.py
+
 # --- maketests: auto-generated targets (end) ---
 
 # --- makedocs: auto-generated targets (begin) ---
@@ -189,7 +224,7 @@ docs-deps: ## Check for the documentation tools (Emacs Org, makeinfo, pandoc)
 
 texi: $(TEXI_MANUAL) ## Export the Org manual to Texinfo
 
-$(TEXI_MANUAL): $(wildcard $(ORG_MANUAL))
+$(TEXI_MANUAL): $(wildcard $(ORG_MANUAL)) $(wildcard $(DOCS_DIR)/fdl.texi)
 	@[ -f $(ORG_MANUAL) ] || { echo -e "$(RED)$(ORG_MANUAL) does not exist yet. Write the Org manual first.$(RESET)"; exit 1; }
 	@echo -e "$(YELLOW)Exporting $(ORG_MANUAL) to Texinfo...$(RESET)"
 	@$(BATCH) --eval "(require 'ox-texinfo)" \
@@ -200,6 +235,12 @@ info: $(INFO_MANUAL) ## Build the Info manual
 $(INFO_MANUAL): $(TEXI_MANUAL)
 	@$(MAKEINFO) --no-split $(TEXI_MANUAL) -o $(INFO_MANUAL)
 	@echo -e "$(GREEN)Built $(INFO_MANUAL).  Read it with C-u C-h i $(INFO_MANUAL)$(RESET)"
+
+install-info: $(INFO_MANUAL) ## Install the Info manual and its menu entry into $(INFODIR)
+	@mkdir -p $(INFODIR)
+	@[ "$(abspath $(INFODIR))" = "$(abspath $(DOCS_DIR))" ] || cp $(INFO_MANUAL) $(INFODIR)/
+	@$(INSTALL_INFO) --info-dir=$(INFODIR) $(INFODIR)/$(PACKAGE).info
+	@echo -e "$(GREEN)Installed.  Add $(abspath $(INFODIR)) to Info-directory-list, then type C-h i m LaTeX Structure$(RESET)"
 
 html: $(TEXI_MANUAL) ## Build the HTML manual in docs/site/manual/
 	@mkdir -p $(DOCS_BUILD)
@@ -218,9 +259,15 @@ docs-api: ## Regenerate the API reference from the docstrings
 	fi
 	@echo -e "$(GREEN)Wrote $(API_MD)$(RESET)"
 
+# The links in docs/index.md point at the source files, so that they
+# work on GitHub.  The sed step turns them into links between the
+# built pages.
 docs: info html docs-api ## Build the Info manual, the HTML manual, and the API reference
 	@if command -v $(PANDOC) >/dev/null 2>&1 && [ -f $(DOCS_DIR)/index.md ]; then \
-		$(PANDOC) $(DOCS_DIR)/index.md --standalone --metadata title="latex-structure" \
+		sed -e 's#(guides/getting-started\.md)#(getting-started.html)#' \
+		    -e 's#(latex-structure\.org)#(manual.html)#' \
+		    -e 's#(api/latex-structure-api\.md)#(api.html)#' $(DOCS_DIR)/index.md | \
+		$(PANDOC) --from markdown --standalone --metadata title="latex-structure" \
 			-o $(DOCS_BUILD)/index.html; \
 	fi
 	@if command -v $(PANDOC) >/dev/null 2>&1 && [ -f $(DOCS_DIR)/guides/getting-started.md ]; then \
@@ -248,7 +295,7 @@ docs-lint: lint-checkdoc ## Run checkdoc and a strict makeinfo pass on the manua
 		echo -e "$(GREEN)The manual builds cleanly.$(RESET)"
 
 docs-clean: ## Remove generated documentation
-	@rm -rf $(DOCS_BUILD) $(INFO_MANUAL)
+	@rm -rf $(DOCS_BUILD) $(INFO_MANUAL) $(DOCS_DIR)/dir
 
 # --- makedocs: auto-generated targets (end) ---
 

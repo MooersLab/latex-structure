@@ -557,5 +557,454 @@ afterward."
     (latex-structure-mode -1)
     (should-not latex-structure--sparse-overlays)))
 
+;;;; Characterization tests
+;;
+;; These tests pin the exact text and point that each command leaves
+;; behind, including the edge cases.  They guard refactoring: a change
+;; that only tidies the code must leave every one of them green.
+
+(defun lst-visible-text ()
+  "Return the text of the current buffer that is not invisible."
+  (let ((pos (point-min)) (parts nil))
+    (while (< pos (point-max))
+      (let ((next (next-single-char-property-change pos 'invisible)))
+        (unless (invisible-p pos)
+          (push (buffer-substring-no-properties pos next) parts))
+        (setq pos next)))
+    (apply #'concat (nreverse parts))))
+
+(defun lst-text-and-point ()
+  "Return a list of the buffer text without properties and point."
+  (list (buffer-substring-no-properties (point-min) (point-max)) (point)))
+
+(ert-deftest lst-in-comment-p ()
+  (lst-with-buffer "a \\% b % c \\\\% d"
+    (should-not (latex-structure--in-comment-p 1))
+    (should-not (latex-structure--in-comment-p 5))
+    (should-not (latex-structure--in-comment-p 7))
+    (should (latex-structure--in-comment-p 11))
+    (should (latex-structure--in-comment-p 17))))
+
+(ert-deftest lst-heading-title-nested-braces-and-newline ()
+  (lst-with-buffer "\\section[Short {x] y} t]{Long  title\n here}\nBody"
+    (should (equal (latex-structure-heading-title 1) "Long title here"))
+    (should (equal (latex-structure-section-bounds) '(1 49 2))))
+  (lst-with-buffer "plain text\n"
+    (should-not (latex-structure-heading-title 1)))
+  (lst-with-buffer "\\section{Unclosed\n"
+    (should-not (latex-structure-heading-title 1))))
+
+(ert-deftest lst-shift-name-limits ()
+  (should (equal (latex-structure--shift-name "section" 1) "subsection"))
+  (should (equal (latex-structure--shift-name "section" -2) "part"))
+  (should-not (latex-structure--shift-name "part" -1))
+  (should-not (latex-structure--shift-name "subparagraph" 1))
+  (should-not (latex-structure--shift-name "nosuchcommand" 1)))
+
+(ert-deftest lst-split-trailing ()
+  (should (equal (latex-structure--split-trailing "ab \n") '("ab" . " \n")))
+  (should (equal (latex-structure--split-trailing "ab") '("ab" . "")))
+  (should (equal (latex-structure--split-trailing "") '("" . ""))))
+
+(ert-deftest lst-move-section-without-final-newline ()
+  (lst-with-buffer "\\section{A}\na\n\\section{B}\nb"
+    (lst-goto "\\section{B}")
+    (forward-char 3)
+    (latex-structure-move-section-up)
+    (should (equal (lst-text-and-point)
+                   '("\\section{B}\nb\n\\section{A}\na\n" 4))))
+  (lst-with-buffer "\\section{A}\na\n\\section{B}\nb"
+    (forward-char 3)
+    (latex-structure-move-section-down)
+    (should (equal (lst-text-and-point)
+                   '("\\section{B}\nb\n\\section{A}\na\n" 18)))))
+
+(ert-deftest lst-move-section-down-past-limit ()
+  (lst-with-buffer lst-test-document
+    (lst-goto "\\section{Beta}")
+    (should-error (latex-structure-move-section-down) :type 'user-error)
+    (lst-goto "\\chapter{Methods}")
+    (should-error (latex-structure-move-section-down) :type 'user-error)))
+
+(ert-deftest lst-promote-demote-whole-section-text ()
+  (lst-with-buffer lst-test-document
+    (lst-goto "\\section{Alpha}")
+    (latex-structure-demote-section)
+    (should (equal (buffer-string)
+                   (concat "\\documentclass{book}\n\\begin{document}\n"
+                           "\\chapter{Introduction}\nIntro text.\n"
+                           "\\subsection{Alpha}\nAlpha text.\n"
+                           "\\subsubsection{Alpha One}\nA1 text.\n"
+                           "\\section{Beta}\nBeta text.\n"
+                           "\\chapter{Methods}\nMethods text.\n"
+                           "\\end{document}\n")))
+    (latex-structure-promote-section)
+    (should (equal (buffer-string) lst-test-document))))
+
+(ert-deftest lst-resolve-file-names ()
+  (lst-with-project '(("a.tex" . "") ("noext" . "") ("b.sty" . ""))
+    (should (equal (latex-structure--resolve "a" dir)
+                   (expand-file-name "a.tex" dir)))
+    (should (equal (latex-structure--resolve " a.tex " dir)
+                   (expand-file-name "a.tex" dir)))
+    (should (equal (latex-structure--resolve "noext" dir)
+                   (expand-file-name "noext" dir)))
+    (should (equal (latex-structure--resolve "b.sty" dir)
+                   (expand-file-name "b.sty" dir)))
+    (should-not (latex-structure--resolve "missing" dir))))
+
+(ert-deftest lst-master-from-tex-main-file ()
+  (lst-with-project '(("main.tex" . "\\input{ch1}\n")
+                      ("ch1.tex" . "\\chapter{One}\n"))
+    (with-current-buffer (find-file-noselect (expand-file-name "ch1.tex" dir))
+      (let ((TeX-master t))
+        (setq-local tex-main-file "main")
+        (should (equal (latex-structure-master-file)
+                       (expand-file-name "main.tex" dir)))))))
+
+(ert-deftest lst-project-files-import-and-comments ()
+  (lst-with-project
+      '(("main.tex" . "\\import{sub/}{one}\n% \\input{ghost}\n\\input{two}\n\\input{two}\n\\input{missing}\n")
+        ("two.tex" . "\\section{Two}\n")
+        ("ghost.tex" . "\\section{Ghost}\n")
+        ("stray.tex" . "\\section{Stray}\n"))
+    (make-directory (expand-file-name "sub" dir))
+    (with-temp-file (expand-file-name "sub/one.tex" dir)
+      (insert "\\section{One}\n"))
+    (with-current-buffer (find-file-noselect (expand-file-name "main.tex" dir))
+      (should (equal (latex-structure-project-files)
+                     (mapcar (lambda (name) (expand-file-name name dir))
+                             '("main.tex" "sub/one.tex" "two.tex")))))
+    ;; A file that the master does not reach is still listed, last.
+    (with-current-buffer (find-file-noselect (expand-file-name "stray.tex" dir))
+      (setq-local TeX-master "main")
+      (should (equal (latex-structure-project-files)
+                     (mapcar (lambda (name) (expand-file-name name dir))
+                             '("main.tex" "sub/one.tex" "two.tex"
+                               "stray.tex")))))))
+
+(ert-deftest lst-project-files-without-a-file ()
+  (lst-with-buffer lst-test-document
+    (should-not (latex-structure-project-files))))
+
+(ert-deftest lst-headings-with-paths ()
+  (lst-with-buffer lst-test-document
+    (should (equal (latex-structure--headings-with-paths)
+                   '((39 1 ("Introduction") nil)
+                     (74 2 ("Introduction" "Alpha") nil)
+                     (102 3 ("Introduction" "Alpha" "Alpha One") nil)
+                     (134 2 ("Introduction" "Beta") nil)
+                     (160 1 ("Methods") nil))))))
+
+(ert-deftest lst-targets-in-buffer-without-file ()
+  (lst-with-buffer lst-test-document
+    (let ((name (buffer-name)))
+      (should (equal (mapcar #'car (latex-structure--targets))
+                     (mapcar (lambda (suffix) (concat name suffix))
+                             '(" (top level)"
+                               ": Introduction"
+                               ": Introduction / Alpha"
+                               ": Introduction / Alpha / Alpha One"
+                               ": Introduction / Beta"
+                               ": Methods"))))
+      (should (equal (cdr (nth 2 (latex-structure--targets)))
+                     (list (current-buffer) 74 2))))))
+
+(ert-deftest lst-targets-commented-headings ()
+  (lst-with-buffer "% \\section{Hidden}\n\\section{Shown}\n"
+    (should (= (length (latex-structure--targets)) 2))
+    (let ((latex-structure-refile-include-commented t))
+      (should (= (length (latex-structure--targets)) 3)))))
+
+(ert-deftest lst-read-target ()
+  (lst-with-buffer lst-test-document
+    (let ((choice (concat (buffer-name) ": Methods")))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _)
+                   ;; Exercise the completion table as a real UI would.
+                   (should (equal (funcall collection "" nil 'metadata)
+                                  '(metadata
+                                    (category . latex-structure-target)
+                                    (display-sort-function . identity))))
+                   (should (member choice (all-completions "" collection)))
+                   choice)))
+        (should (equal (latex-structure--read-target "Refile to: ")
+                       (list choice (current-buffer) 160 1))))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) "no such heading")))
+        (should-error (latex-structure--read-target "Refile to: ")
+                      :type 'user-error)))))
+
+(ert-deftest lst-refile-and-copy-read-the-target ()
+  (lst-with-buffer lst-test-document
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (&rest _) (concat (buffer-name) ": Methods"))))
+      (lst-goto "\\section{Beta}")
+      (latex-structure-refile-copy)
+      (should (= (how-many "\\\\section{Beta}" (point-min) (point-max)) 2))
+      (lst-goto "\\section{Alpha}")
+      (latex-structure-refile)
+      (should (equal (buffer-string)
+                     (concat "\\documentclass{book}\n\\begin{document}\n"
+                             "\\chapter{Introduction}\nIntro text.\n"
+                             "\\section{Beta}\nBeta text.\n"
+                             "\\chapter{Methods}\nMethods text.\n"
+                             "\\section{Beta}\nBeta text.\n"
+                             "\\section{Alpha}\nAlpha text.\n"
+                             "\\subsection{Alpha One}\nA1 text.\n"
+                             "\\end{document}\n")))
+      (save-window-excursion
+        (goto-char (point-min))
+        (latex-structure-goto)
+        (should (looking-at "\\\\chapter{Methods}"))))))
+
+(ert-deftest lst-refile-promotes-to-fit-a-higher-target ()
+  (lst-with-buffer "\\part{P}\n\\chapter{C}\n\\subsection{Deep}\nd\n"
+    (lst-goto "\\subsection{Deep}")
+    (latex-structure-refile nil (lst-target ": P"))
+    (should (equal (buffer-string) "\\part{P}\n\\chapter{C}\n\\chapter{Deep}\nd\n"))))
+
+(ert-deftest lst-top-level-insertion-point ()
+  (lst-with-buffer "intro\n\\end{document}\n"
+    (should (= (latex-structure--top-level-insertion-point) 7)))
+  (lst-with-buffer "intro"
+    (should (= (latex-structure--top-level-insertion-point) 6))
+    (should (= (latex-structure--insert-section-text 6 "X\n") 7))
+    (should (equal (buffer-string) "intro\nX\n")))
+  (lst-with-buffer lst-test-document
+    (should (= (latex-structure--top-level-insertion-point)
+               (progn (lst-goto "\\end{document}") (point))))))
+
+(ert-deftest lst-goto-widens-a-narrowed-buffer ()
+  (lst-with-buffer lst-test-document
+    (let ((target (lst-target ": Methods")))
+      (lst-goto "\\section{Alpha}")
+      (narrow-to-region (point) (progn (lst-goto "\\section{Beta}") (point)))
+      (save-window-excursion
+        (latex-structure-goto target)
+        (should (looking-at "\\\\chapter{Methods}"))
+        (should-not (buffer-narrowed-p))))))
+
+(ert-deftest lst-indirect-buffer-display-choices ()
+  (lst-with-buffer lst-test-document
+    (lst-goto "\\section{Alpha}")
+    (let (shown)
+      (cl-letf (((symbol-function 'pop-to-buffer)
+                 (lambda (buf &rest _) (push (cons 'other buf) shown)))
+                ((symbol-function 'switch-to-buffer-other-frame)
+                 (lambda (buf &rest _) (push (cons 'frame buf) shown))))
+        (let* ((latex-structure-indirect-buffer-display 'other-window)
+               (first (latex-structure-tree-to-indirect-buffer))
+               (latex-structure-indirect-buffer-display 'new-frame)
+               ;; A prefix argument keeps the earlier buffer alive.
+               (second (latex-structure-tree-to-indirect-buffer t)))
+          (unwind-protect
+              (progn
+                (should (equal shown (list (cons 'frame second)
+                                           (cons 'other first))))
+                (should (buffer-live-p first))
+                (should (string-suffix-p "-Alpha" (buffer-name first))))
+            (kill-buffer first)
+            (kill-buffer second)))))))
+
+(ert-deftest lst-sparse-tree-visible-text ()
+  (lst-with-buffer lst-test-document
+    (should (= (latex-structure-sparse-tree "A1") 1))
+    (should (equal (lst-visible-text)
+                   (concat "\\chapter{Introduction}\n\\section{Alpha}\n"
+                           "\\subsection{Alpha One}\nA1 text.")))
+    ;; A match that spans lines keeps every line it touches.
+    (should (= (latex-structure-sparse-tree "Alpha\\(.\\|\n\\)*?A1") 1))
+    (should (equal (lst-visible-text)
+                   (concat "\\chapter{Introduction}\n\\section{Alpha}\n"
+                           "Alpha text.\n\\subsection{Alpha One}\nA1 text.")))
+    (should (= (latex-structure-sparse-tree "text") 5))
+    (should (equal (lst-visible-text)
+                   (concat "\\chapter{Introduction}\nIntro text.\n"
+                           "\\section{Alpha}\nAlpha text.\n"
+                           "\\subsection{Alpha One}\nA1 text.\n"
+                           "\\section{Beta}\nBeta text.\n"
+                           "\\chapter{Methods}\nMethods text.")))
+    ;; An empty match is skipped instead of looping forever.
+    (should (= (latex-structure-sparse-tree "x*") 5))
+    (should (= (latex-structure-sparse-tree nil) 0))
+    (should (equal (lst-visible-text) lst-test-document))))
+
+(ert-deftest lst-list-items-with-text-before-item ()
+  (lst-with-buffer "\\begin{itemize}\n\\item one \\item two\n\\end{itemize}\n"
+    (search-forward "two")
+    (let ((info (latex-structure-item-at)))
+      (should (equal (plist-get info :items) '((17 . 27) (27 . 37))))
+      (should (= (plist-get info :index) 1)))))
+
+(ert-deftest lst-item-at-before-first-item-falls-to-outer-list ()
+  (lst-with-buffer
+      "\\begin{itemize}\n\\item one\n\\begin{enumerate}\n% note\n\\item a\n\\end{enumerate}\n\\end{itemize}\n"
+    (lst-goto "% note")
+    (let ((info (latex-structure-item-at)))
+      (should (equal (plist-get (plist-get info :list) :name) "itemize"))
+      (should (= (plist-get info :index) 0)))))
+
+(ert-deftest lst-item-errors ()
+  (lst-with-buffer lst-test-document
+    (should-error (latex-structure-move-item-up) :type 'user-error)
+    (should-error (latex-structure-cycle-list-type) :type 'user-error))
+  (lst-with-buffer lst-test-list
+    (lst-goto "\\item one")
+    (should-error (latex-structure-move-item-up) :type 'user-error)
+    (should-error (latex-structure-previous-item) :type 'user-error)
+    (lst-goto "\\item three")
+    (should-error (latex-structure-move-item-down) :type 'user-error)
+    (should-error (latex-structure-next-item) :type 'user-error)))
+
+(ert-deftest lst-move-item-text-and-point ()
+  (lst-with-buffer lst-test-list
+    (lst-goto "\\item two")
+    (forward-char 7)
+    (latex-structure-move-item-down)
+    (should (equal (lst-text-and-point)
+                   (list (concat "\\begin{itemize}\n\\item one\n\\item three\n"
+                                 "\\item two\n\\begin{enumerate}\n"
+                                 "\\item two-a\n\\end{enumerate}\n"
+                                 "\\end{itemize}\n")
+                         46)))
+    (latex-structure-move-item-up)
+    (should (equal (lst-text-and-point) (list lst-test-list 34)))))
+
+(ert-deftest lst-indent-outdent-with-reindent ()
+  (lst-with-buffer lst-test-list
+    (let ((latex-structure-reindent t))
+      (lst-goto "\\item three")
+      (latex-structure-indent-item)
+      (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                     (concat "\\begin{itemize}\n\\item one\n\\item two\n"
+                             "  \\begin{enumerate}\n  \\item two-a\n"
+                             "  \\item three\n  \\end{enumerate}\n"
+                             "\\end{itemize}\n")))
+      (should (looking-at "\\\\item three"))
+      (latex-structure-outdent-item)
+      (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                     (concat "\\begin{itemize}\n\\item one\n\\item two\n"
+                             "  \\begin{enumerate}\n  \\item two-a\n"
+                             "  \\end{enumerate}\n\\item three\n"
+                             "\\end{itemize}\n")))
+      (should (looking-at "\\\\item three")))))
+
+(ert-deftest lst-indent-item-that-shares-a-line ()
+  (lst-with-buffer "\\begin{itemize}\n\\item one \\item two\n\\end{itemize}\n"
+    (search-forward "two")
+    (latex-structure-indent-item)
+    (should (equal (lst-text-and-point)
+                   (list (concat "\\begin{itemize}\n\\item one \n"
+                                 "\\begin{itemize}\n\\item two\n"
+                                 "\\end{itemize}\n\\end{itemize}\n")
+                         44))))
+  (lst-with-buffer
+      "\\begin{itemize}\n\\item one \\begin{enumerate} \\item a \\end{enumerate}\n\\item two\n\\end{itemize}\n"
+    (lst-goto "\\item two")
+    (latex-structure-indent-item)
+    (should (equal (lst-text-and-point)
+                   (list (concat "\\begin{itemize}\n"
+                                 "\\item one \\begin{enumerate} \\item a \n"
+                                 "\\item two\n\\end{enumerate}\n"
+                                 "\\end{itemize}\n")
+                         54)))))
+
+(ert-deftest lst-outdent-text-and-point ()
+  (lst-with-buffer lst-test-list
+    (lst-goto "two-a")
+    (latex-structure-outdent-item)
+    (should (equal (lst-text-and-point)
+                   (list (concat "\\begin{itemize}\n\\item one\n\\item two\n"
+                                 "\\item two-a\n\\item three\n"
+                                 "\\end{itemize}\n")
+                         37))))
+  (lst-with-buffer
+      "\\begin{itemize}\n\\item one\n\\begin{enumerate}\n\\item a\n\\item b\n\\end{enumerate}\n\\item two\n\\end{itemize}\n"
+    (lst-goto "\\item a")
+    (latex-structure-outdent-item)
+    (should (equal (lst-text-and-point)
+                   (list (concat "\\begin{itemize}\n\\item one\n"
+                                 "\\begin{enumerate}\n\\item b\n"
+                                 "\\end{enumerate}\n\\item a\n\\item two\n"
+                                 "\\end{itemize}\n")
+                         69)))))
+
+(ert-deftest lst-cycle-wraps-and-handles-unlisted-type ()
+  (lst-with-buffer "\\begin{description}\n\\item[a] b\n\\end{description}\n"
+    (lst-goto "\\item")
+    (should (equal (latex-structure-cycle-list-type) "itemize"))
+    (should (equal (buffer-string)
+                   "\\begin{itemize}\n\\item[a] b\n\\end{itemize}\n")))
+  (let ((latex-structure-list-environments '("itemize" "compactitem")))
+    (lst-with-buffer "\\begin{compactitem}\n\\item a\n\\end{compactitem}\n"
+      (lst-goto "\\item")
+      (should (equal (latex-structure-cycle-list-type) "itemize")))))
+
+(ert-deftest lst-meta-dispatch-outside-structure ()
+  (lst-with-buffer lst-test-document
+    (lst-goto "Intro text")
+    (should-error (latex-structure-metaup) :type 'user-error)))
+
+(ert-deftest lst-speed-commands-setup-without-the-package ()
+  (cl-letf (((symbol-function 'require) (lambda (&rest _) nil)))
+    (should-error (latex-structure-speed-commands-setup) :type 'user-error)))
+
+(ert-deftest lst-public-interface ()
+  "The commands, options, and key bindings that users rely on exist."
+  (dolist (command '(latex-structure-mode
+                     latex-structure-refile latex-structure-refile-copy
+                     latex-structure-goto
+                     latex-structure-tree-to-indirect-buffer
+                     latex-structure-sparse-tree
+                     latex-structure-sparse-tree-remove
+                     latex-structure-move-section-up
+                     latex-structure-move-section-down
+                     latex-structure-promote-heading
+                     latex-structure-demote-heading
+                     latex-structure-promote-section
+                     latex-structure-demote-section
+                     latex-structure-move-item-up
+                     latex-structure-move-item-down
+                     latex-structure-next-item latex-structure-previous-item
+                     latex-structure-indent-item latex-structure-outdent-item
+                     latex-structure-cycle-list-type
+                     latex-structure-metaup latex-structure-metadown
+                     latex-structure-metaleft latex-structure-metaright
+                     latex-structure-shiftmetaleft
+                     latex-structure-shiftmetaright
+                     latex-structure-speed-commands-setup))
+    (should (commandp command)))
+  (dolist (function '(latex-structure-heading-regexp
+                      latex-structure-on-heading-line-p
+                      latex-structure-section-end
+                      latex-structure-section-bounds
+                      latex-structure-heading-title
+                      latex-structure-master-file
+                      latex-structure-project-files
+                      latex-structure-item-at
+                      latex-structure-at-item-line-p
+                      latex-structure-item-speed-activate))
+    (should (fboundp function)))
+  (dolist (option '(latex-structure-section-levels
+                    latex-structure-section-boundary-regexp
+                    latex-structure-list-environments
+                    latex-structure-list-cycle
+                    latex-structure-reindent
+                    latex-structure-refile-adjust-levels
+                    latex-structure-refile-include-commented
+                    latex-structure-include-regexp
+                    latex-structure-indirect-buffer-display
+                    latex-structure-lighter
+                    latex-structure-speed-commands
+                    latex-structure-item-speed-commands))
+    (should (custom-variable-p option)))
+  (dolist (binding '(("C-c C-w" . latex-structure-refile)
+                     ("C-c M-w" . latex-structure-refile-copy)
+                     ("C-c C-x b" . latex-structure-tree-to-indirect-buffer)
+                     ("C-c /" . latex-structure-sparse-tree)))
+    (should (eq (lookup-key latex-structure-mode-map (kbd (car binding)))
+                (cdr binding)))))
+
 (provide 'latex-structure-test)
 ;;; latex-structure-test.el ends here

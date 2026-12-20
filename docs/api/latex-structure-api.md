@@ -488,27 +488,40 @@ These may change without notice.
 | Symbol | Summary |
 |:--|:--|
 | `latex-structure--ancestors` | Return the positions of the headings above POS, outermost first. |
+| `latex-structure--base-buffer` | Return the base buffer of BUFFER, or BUFFER when it is not indirect. |
+| `latex-structure--child-shift` | Return the rank shift for a section that becomes a child of a heading. |
 | `latex-structure--conditional` | Return a key binding for CMD that is active only when PRED is non-nil. |
 | `latex-structure--context` | Return `heading', `item', or nil for the structure at point. |
 | `latex-structure--define-meta` | Define the command NAME with DOC to call HEADING or ITEM. |
+| `latex-structure--delete-list` | Delete the whole environment LIST, with its line when nothing else is on it. |
 | `latex-structure--file-label` | Return a short name for FILE relative to the directory ROOT. |
+| `latex-structure--goto-first-item-token` | Move point to the first \item token at or after START. |
 | `latex-structure--goto-item-token` | Move point to the \item token of the item beginning at START. |
 | `latex-structure--heading-level-at` | Return the level of the heading at POS, or nil. |
 | `latex-structure--heading-start` | Return the start of the heading line at or before point, or nil. |
 | `latex-structure--headings-in` | Return the start positions of all headings between BEG and END. |
 | `latex-structure--headings-with-paths` | Return (POS LEVEL PATH COMMENTED) for every heading in the buffer. |
 | `latex-structure--hide` | Hide the text from BEG to END, with an ellipsis when ELLIPSIS is non-nil. |
+| `latex-structure--hide-all-but-lines` | Hide the buffer except the lines that start at LINES. |
+| `latex-structure--highlight` | Highlight the text from BEG to END as a sparse tree match. |
 | `latex-structure--in-comment-p` | Return non-nil when POS follows an unescaped percent sign on its line. |
 | `latex-structure--included-files` | Return the files that FILE pulls in, in document order. |
+| `latex-structure--insert-as-last-child` | Insert TEXT at the end of the section whose heading is at POS. |
 | `latex-structure--insert-section-text` | Insert TEXT at POS as whole lines and return the start of TEXT. |
+| `latex-structure--item-body-length` | Return the length of ITEM, a (START . END), without trailing whitespace. |
+| `latex-structure--item-bounds` | Return the (START . END) of the item that INFO describes. |
 | `latex-structure--item-or-error` | Return the item at point or signal a `user-error'. |
 | `latex-structure--item-text` | Return the text of ITEM, a (START . END), ending with a newline. |
 | `latex-structure--level` | Return the outline level of the sectioning command NAME. |
+| `latex-structure--level-rank` | Return the rank of the sectioning command with the outline LEVEL. |
+| `latex-structure--line-end-at` | Return the end of the line around POS. |
 | `latex-structure--line-start-if-blank-before` | Return the start of POS's line when only blanks precede POS on it. |
 | `latex-structure--list-at` | Return the innermost list environment around POS, or nil. |
 | `latex-structure--list-env-p` | Return non-nil when the environment NAME is a list environment. |
 | `latex-structure--list-items` | Return the items of LIST as a list of (START . END). |
 | `latex-structure--looking-at-heading` | Return non-nil when the text after point is a heading line. |
+| `latex-structure--matched-include` | Return the existing file named by the last include match, or nil. |
+| `latex-structure--matched-level` | Return the outline level of the heading that the last search matched. |
 | `latex-structure--matching-end` | Return (BEG . END) of the \end token that closes an environment. |
 | `latex-structure--next-sibling` | Return the start of the sibling section at END with LEVEL, or nil. |
 | `latex-structure--previous-sibling` | Return the start of the sibling section before BEG at LEVEL, or nil. |
@@ -523,15 +536,19 @@ These may change without notice.
 | `latex-structure--shift-headings` | Shift the headings that start at POSITIONS by DELTA ranks. |
 | `latex-structure--shift-name` | Return the sectioning command DELTA ranks below NAME, or nil. |
 | `latex-structure--shift-text` | Return TEXT with every heading in it shifted by DELTA ranks. |
+| `latex-structure--skip-short-title` | Move point past the bracketed short title at point. |
 | `latex-structure--sorted-names` | Return the sectioning command names sorted from highest to lowest rank. |
+| `latex-structure--sparse-matches` | Highlight the matches of REGEXP and return (COUNT . LINES). |
 | `latex-structure--split-trailing` | Return (BODY . TRAILING) where TRAILING is TEXT's trailing whitespace. |
 | `latex-structure--swap-items` | Swap the adjacent items FIRST and SECOND, each a (START . END). |
 | `latex-structure--target-buffer` | Return the buffer for FILE, visiting it when needed. |
 | `latex-structure--targets` | Return an alist of refile targets for FILES. |
 | `latex-structure--top-level-insertion-point` | Return the top-level insertion point for a section in this buffer. |
+| `latex-structure--trailing-list-end` | Return the start of the \end token when ITEM ends with a nested list. |
 | `latex-structure--with-file-text` | Run BODY in a buffer with the current text of FILE. |
 | `latex-structure--env-token-regexp` | Regexp for a \begin{NAME} or \end{NAME} token. |
 | `latex-structure--heading-regexp-cache` | Cons of the levels alist and the heading regexp built from it. |
+| `latex-structure--item-regexp` | Regexp for an \item token. |
 | `latex-structure--item-token-regexp` | Regexp for an environment token or an \item token. |
 | `latex-structure--last-indirect-buffer` | The indirect buffer made by the last call of the indirect command. |
 | `latex-structure--sparse-overlays` | Overlays made by `latex-structure-sparse-tree' in this buffer. |

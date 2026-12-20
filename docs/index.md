@@ -8,13 +8,14 @@ Meta-arrow keys that Org uses.
 
 ## Where to start
 
-- [Getting started](getting-started.html) walks through the first five
-  minutes.  The source is `docs/guides/getting-started.md`.
-- [The manual](manual.html) covers every command, key, and option.
-  The same manual is available in Emacs as Info.  Run `make info` and
-  then type `C-u C-h i docs/latex-structure.info`.
-- [The API reference](api.html) is generated from the docstrings.  The
-  Markdown source is `docs/api/latex-structure-api.md`.
+- [Getting started](guides/getting-started.md) walks through the first five
+  minutes.
+- [The manual](latex-structure.org) covers every command, key, and option.
+  The same manual is available in Emacs as Info.  Run
+  `make install-info`, add the `docs` folder to `Info-directory-list`,
+  and then type `C-h i m LaTeX Structure RET`.
+- [The API reference](api/latex-structure-api.md) is generated from the docstrings.  The
+  file is rebuilt by `make docs-api`.
 
 ## Build these pages
 

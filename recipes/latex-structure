@@ -1,2 +1,3 @@
 (latex-structure :fetcher github
-                 :repo "MooersLab/latex-structure")
+                 :repo "MooersLab/latex-structure"
+                 :files (:defaults "docs/latex-structure.texi" "docs/fdl.texi"))
