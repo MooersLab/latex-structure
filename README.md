@@ -1,32 +1,27 @@
 ![Version](https://img.shields.io/static/v1?label=latex-structure&message=0.1.0&color=brightcolor)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-<<<<<<< Updated upstream
 [![Emacs](https://img.shields.io/badge/Emacs-26.1+-purple.svg)](https://www.gnu.org/software/emacs/)
-=======
-[![Emacs](https://img.shields.io/badge/Emacs-28.1+-purple.svg)](https://www.gnu.org/software/emacs/)
->>>>>>> Stashed changes
 
 # Org-style structure editing for LaTeX buffers in Emacs
 
 I work both in org-mode and LaTeX documents every day.
 Org mode has features that LaTeX lacks, and I miss them.
-This is part of my attempt to add some of the best of Org mode to LaTeX.
+This is part of my attempt to bring the best of Org mode into LaTeX.
 This also makes it easier to jump between the two systems.
 
 Org mode lets you refile a subtree anywhere, show one subtree in an indirect buffer, build a sparse tree, and reshape plain lists with the Meta-arrow keys. 
 This package brings those commands to LaTeX. 
 It treats `\section`, `\subsection`, and the other sectioning commands as Org headlines, and it treats the items of `itemize`, `enumerate`, and `description` as Org plain list items.
 
-It is a companion to [latex-speed-commands](https://github.com/MooersLab/latex-speed-commands-el),
-but it does not depend on it. Both work with AUCTeX (`LaTeX-mode`) and with the built-in `latex-mode`.
-<<<<<<< Updated upstream
-=======
+It is a companion to [latex-speed-commands](https://github.com/MooersLab/latex-speed-commands-el), but it does not depend on it. 
+Both work with AUCTeX (`LaTeX-mode`) and with the built-in `latex-mode`.
+
 
 ![Animation of the Meta-arrow keys moving, demoting, and promoting a section of a LaTeX file](images/section-moves.gif)
 
-The blue bar at the top of each animation names the keys that were typed.
-Each animation is a recording of Emacs running in a terminal.
->>>>>>> Stashed changes
+The blue bar at the top of each animation shows the keys you typed.
+Each animation records Emacs running in a terminal.
+
 
 ## Installation
 
@@ -72,7 +67,6 @@ Everywhere else they keep their usual meaning, so `M-<left>` still moves back on
 
 ## Refiling across a book
 
-<<<<<<< Updated upstream
 `latex-structure-refile` offers every heading in every file of the document. 
 It starts from the master file (`TeX-master` in AUCTeX, `tex-main-file` in the built-in mode, or the current file) and follows `\input`, `\include`, `\subfile`, `\import`, and `\subimport` in document order. 
 Each file also offers a "top level" target.
@@ -85,7 +79,6 @@ A section never swallows `\end{document}`, the bibliography, or an `\include` li
 See `latex-structure-section-boundary-regexp`.
 
 Refiling into another chapter file visits that file and leaves it modified but unsaved, so you can review the change before saving.
-=======
 ![Animation of C-c C-w refiling the Aims section under the Crystallization section, where it becomes a subsection, followed by a jump to another heading](images/refile.gif)
 
 The recording uses `fido-vertical-mode` to show the targets in a vertical list.
@@ -110,23 +103,13 @@ Refiling into another chapter file visits that file and leaves it modified but u
 `M-x latex-structure-sparse-tree-remove` shows the whole buffer again.
 
 ![Animation of a sparse tree that keeps only the lines matching a regexp and their headings](images/sparse-tree.gif)
->>>>>>> Stashed changes
+
 
 ## List items
 
 The item commands understand nested lists. 
 An item carries its own nested lists with it when it moves.
 
-<<<<<<< Updated upstream
-* Indenting an item makes it the last child of the previous item.
-  It joins the nested list that ends the previous item, or a new list of the same type.
-* Outdenting an item makes it the sibling that follows its parent item.
-  A nested list left empty is removed.
-* `C-c -` cycles the innermost list through `itemize`, `enumerate`, and `description`.
-  With `C-u` it asks for the type.
-
-=======
-![Animation of the Meta-arrow keys moving, indenting, and outdenting a list item, and of C-c - cycling the list type](images/list-items.gif)
 
 * Indenting an item makes it the last child of the previous item.
   It joins the nested list that ends the previous item, or a new list of the same type.
@@ -135,7 +118,7 @@ An item carries its own nested lists with it when it moves.
 * `C-c -` cycles the innermost list through `itemize`, `enumerate`, and `description`.
   With `C-u` it asks for the type.
 
->>>>>>> Stashed changes
+
 Add enumitem clones or custom lists to `latex-structure-list-environments`. 
 The list text is reindented with the major mode's indentation after an indent or outdent. 
 Set `latex-structure-reindent` to nil to turn that off.
